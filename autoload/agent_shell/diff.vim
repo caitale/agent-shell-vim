@@ -333,7 +333,8 @@ export def Reject()
     else
       var w = bufwinnr(fb)
       if w != -1
-        win_execute(w, 'checktime')
+        # win_execute 参数是 window-ID（窗口号传参为静默 no-op——同 render D0 修复）
+        win_execute(win_getid(w), 'checktime')
       endif
     endif
   endif

@@ -63,9 +63,11 @@ export def CommandsFor(prefix: string): list<dict<any>>
       continue
     endif
     if prefix ==# '' || name =~? '^' .. escape(prefix, '.*[]^$')
+      # [:40] 切片在 for 循环体内 + method 链下触发 E1004（2026-11-29 实测，
+      # min11 复现）——用 strpart 替代（速查表先例：[-n:] → slice()/strpart）
       add(out, {
         word: name,
-        menu: c->get('description', '')[:40],
+        menu: strpart(c->get('description', ''), 0, 40),
         kind: 'c',
       })
     endif

@@ -495,11 +495,13 @@ endwhile
 let s:files = agent_shell#complete#FilesFor('READ')
 call s:Check('complete_files_hit',
       \ len(s:files) > 0 && s:files[0].word ==# 'README.md')
-let s:cmds = agent_shell#complete#CommandsFor('pl')
+" 断言前缀含 /（真实用法：用户敲 /pl 补全 /plan；'pl' 无斜杠正则 ^pl 匹配不上 /plan
+" ——M4 起该断言被 E1004 静默吞掉从未真跑，2026-11-29 修复切片后浮出）
+let s:cmds = agent_shell#complete#CommandsFor('/pl')
 call s:Check('complete_commands_hit',
       \ len(s:cmds) == 1 && s:cmds[0].word ==# '/plan')
 " 无命令前缀空表安全
-let s:cmds2 = agent_shell#complete#CommandsFor('zzz')
+let s:cmds2 = agent_shell#complete#CommandsFor('/zzz')
 call s:Check('complete_commands_empty_safe', empty(s:cmds2))
 
 " 队列闭环：发两条（第一条 busy 直发、第二条入队）→ 答权限 → 出队自动发

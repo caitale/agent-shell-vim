@@ -86,8 +86,12 @@ enddef
 # 历史追加：插到分隔线之前，锚点下移（输入区保持最尾）
 def LogLines(rows: list<string>)
   var b = ChatBuf()
+  var follow = TailFollowSampled()
   appendbufline(b, input_lnum - 1, rows)
   input_lnum += len(rows)
+  if follow
+    FollowTail(input_lnum + 1)
+  endif
 enddef
 
 export def Log(kind: string, text: string)
@@ -149,9 +153,11 @@ def StreamChunk(text: string)
     LogLines([$'[AI] '])
     stream_lnum = input_lnum - 1
   endif
+  # 行内增长（行数不变）不触发跟随滚动（design D2/W2：判定仅对行数变化事件）
   # 按 \n 分段：末段留在当前行，其余各成一行
   var segs = split(text, "\n", true)
   var cur = getbufline(b, stream_lnum, stream_lnum)[0]
+  var grew_rows = false
   for i in range(len(segs))
     if i == 0
       setbufline(b, stream_lnum, cur .. segs[0])
@@ -159,8 +165,46 @@ def StreamChunk(text: string)
       appendbufline(b, stream_lnum + i - 1, segs[i])
       stream_lnum += 1
       input_lnum += 1
+      grew_rows = true
     endif
   endfor
+  # 出口一次（design D2：不在循环内逐段调）
+  if grew_rows && TailFollowSampled()
+    FollowTail(input_lnum + 1)
+  endif
+enddef
+
+# 视图尾部跟随（design D1-D5，2026-11-29）
+# 采样：追加前在目标窗口上下文求值（win_getid 通道——窗口号传 win_execute 是
+# 静默 no-op，-es 与 --not-a-term 双环境实测，见 change add-scroll-follow D0）
+def TailFollowSampled(): bool
+  var b = bufnr(BUFNAME)
+  var w = b == -1 ? -1 : bufwinnr(b)
+  if w == -1
+    return false
+  endif
+  win_execute(win_getid(w), 'let g:as_tail = line("w$") >= line("$") - 1')
+  var res = get(g:, 'as_tail', false)
+  unlet! g:as_tail
+  return res
+enddef
+
+# 滚动到 target（行号），光标仲裁（D5）：输入区编辑中则平移回输入区
+def FollowTail(target: number)
+  var b = bufnr(BUFNAME)
+  var w = b == -1 ? -1 : bufwinnr(b)
+  if w == -1
+    return
+  endif
+  var wid = win_getid(w)
+  win_execute(wid, 'let g:as_dot = line(".")')
+  var dot = get(g:, 'as_dot', 0)
+  unlet! g:as_dot
+  win_execute(wid, $'normal! {target}G')
+  if dot > input_lnum
+    # 光标在输入区：平移回输入区（行数已 +，原相对位置恢复）
+    win_execute(wid, $'normal! {dot}G')
+  endif
 enddef
 
 # 流式块收尾（轮次结束/其他消息类型到达/会话切换时调用；幂等）
@@ -309,7 +353,7 @@ export def SendInput()
   appendbufline(b, '$', '')
   var w = bufwinnr(b)
   if w != -1
-    win_execute(w, $'normal! {input_lnum + 1}G')
+    win_execute(win_getid(w), $'normal! {input_lnum + 1}G')
   endif
 enddef
 
@@ -347,29 +391,32 @@ export def Open(layout_arg: string = '')
   endif
   if win != -1
     SetupWindow(win)
-    win_execute(win, $'normal! {input_lnum + 1}G')
+    win_execute(win_getid(win), $'normal! {input_lnum + 1}G')
   endif
 enddef
 
+# win_execute 参数是 window-ID：调用方一律传 win_getid(w)（窗口号传参在
+# -es 与 --not-a-term 双环境实测均静默 no-op——add-scroll-follow D0 连带修复）
 def SetupWindow(win: number)
-  win_execute(win, 'setlocal foldmethod=marker')
-  win_execute(win, $'setlocal foldmarker={FOLD_OPEN},{FOLD_CLOSE}')
-  win_execute(win, 'setlocal foldlevel=1')
-  win_execute(win, 'setlocal statusline=%{agent_shell#render#StatusLine()}')
+  var wid = win_getid(win)
+  win_execute(wid, 'setlocal foldmethod=marker')
+  win_execute(wid, $'setlocal foldmarker={FOLD_OPEN},{FOLD_CLOSE}')
+  win_execute(wid, 'setlocal foldlevel=1')
+  win_execute(wid, 'setlocal statusline=%{agent_shell#render#StatusLine()}')
   # buffer-local 按键：normal+insert 的 <CR>（design W5），y/n 权限
-  win_execute(win, 'nnoremap <buffer> <CR> <ScriptCmd>agent_shell#render#SendInput()<CR>')
-  win_execute(win, 'inoremap <buffer> <CR> <ScriptCmd>agent_shell#render#SendInput()<CR>')
-  win_execute(win, 'nnoremap <buffer> y <ScriptCmd>agent_shell#session#PermAnswer(''allow_once'')<CR>')
-  win_execute(win, 'nnoremap <buffer> n <ScriptCmd>agent_shell#session#PermAnswer(''reject_once'')<CR>')
-  win_execute(win, 'nnoremap <buffer> d <ScriptCmd>agent_shell#diff#Review()<CR>')
+  win_execute(wid, 'nnoremap <buffer> <CR> <ScriptCmd>agent_shell#render#SendInput()<CR>')
+  win_execute(wid, 'inoremap <buffer> <CR> <ScriptCmd>agent_shell#render#SendInput()<CR>')
+  win_execute(wid, 'nnoremap <buffer> y <ScriptCmd>agent_shell#session#PermAnswer(''allow_once'')<CR>')
+  win_execute(wid, 'nnoremap <buffer> n <ScriptCmd>agent_shell#session#PermAnswer(''reject_once'')<CR>')
+  win_execute(wid, 'nnoremap <buffer> d <ScriptCmd>agent_shell#diff#Review()<CR>')
   # M4 补全：completefunc（buffer-local，# 全局名）+ Tab 映射（W5 逃生口）
-  win_execute(win, 'setlocal completefunc=agent_shell#complete#Input')
+  win_execute(wid, 'setlocal completefunc=agent_shell#complete#Input')
   if !exists('g:agent_shell_no_tab_map') || !g:agent_shell_no_tab_map
-    win_execute(win, 'inoremap <buffer> <Tab> <ScriptCmd>agent_shell#complete#Tab()<CR>')
+    win_execute(wid, 'inoremap <buffer> <Tab> <ScriptCmd>agent_shell#complete#Tab()<CR>')
   endif
   # M5 steering：<M-CR>（normal + insert；终端兼容见 README 附录）
-  win_execute(win, 'nnoremap <buffer> <M-CR> <ScriptCmd>agent_shell#render#SteerInput()<CR>')
-  win_execute(win, 'inoremap <buffer> <M-CR> <ScriptCmd>agent_shell#render#SteerInput()<CR>')
+  win_execute(wid, 'nnoremap <buffer> <M-CR> <ScriptCmd>agent_shell#render#SteerInput()<CR>')
+  win_execute(wid, 'inoremap <buffer> <M-CR> <ScriptCmd>agent_shell#render#SteerInput()<CR>')
   SetupHighlight(win)
 enddef
 
@@ -387,7 +434,7 @@ def SetupHighlight(win: number)
     'PERM WarningMsg', 'ERR  ErrorMsg', 'USE  Comment', 'CMD  Comment',
     'ACP  Comment', 'Sep  NonText',
   ]
-  win_execute(win, [
+  win_execute(win_getid(win), [
     'syntax match AgentShellYou  "^\[你]"',
     'syntax match AgentShellSteer "^\[你·STEER\]\|^\[STEER\]"',
     'syntax match AgentShellAI   "^\[AI]"',
@@ -438,7 +485,7 @@ def BusyTeardown()
   var b = bufnr(BUFNAME)
   var w = b == -1 ? -1 : bufwinnr(b)
   if w != -1
-    win_execute(w, 'redrawstatus')
+    win_execute(win_getid(w), 'redrawstatus')
   endif
 enddef
 
@@ -452,7 +499,7 @@ def Tick(_: number)
   busy_frame_idx += 1
   var w = bufwinnr(b)
   if w != -1
-    win_execute(w, 'redrawstatus')
+    win_execute(win_getid(w), 'redrawstatus')
   endif
 enddef
 

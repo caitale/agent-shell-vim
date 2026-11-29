@@ -28,6 +28,8 @@ TBD - created by archiving change add-chat-ui-baseline. Update Purpose after arc
 
 聊天 buffer 尾部维护一条可见分隔线，分隔线之上为对话历史，之下为常驻输入区（可编辑、可多行）。在输入区按 `<CR>`（normal 与 insert 模式）将输入区内容发送：全部非空行保序合并（换行连接，仅去除首尾空白行），粘贴的中间空行保留。发送后输入区清空并保持分隔线与输入区位于 buffer 末尾。消息追加时输入区整体保持在最下方（新内容插入到分隔线之前）。历史区不强制锁定，但历史行以 `[` 开头受发送防线保护（以 `[` 开头的内容不会被当作输入发送），文档标注建议勿手改。
 
+视图尾部跟随（见「视图尾部跟随」requirement）激活时，若光标位于输入区（分隔线下方），追加内容仅滚动视图，光标行随插入行数平移后保持在输入区原相对位置，不被拽离输入区。
+
 #### Scenario: 多行输入发送
 
 - **WHEN** 用户在输入区写了三行文本后按 `<CR>`
@@ -40,8 +42,8 @@ TBD - created by archiving change add-chat-ui-baseline. Update Purpose after arc
 
 #### Scenario: 流式消息不打断输入区
 
-- **WHEN** agent 流式回复期间用户正在输入区编辑
-- **THEN** 新消息插入到分隔线之前，输入区内容与光标位置保持不变
+- **WHEN** agent 流式回复期间用户正在输入区编辑（光标位于输入区）
+- **THEN** 新消息插入到分隔线之前，输入区内容保持不变，光标保持在输入区内（行号随插入平移，不被拽离）
 
 ### Requirement: 流式消息拼接渲染
 
@@ -61,6 +63,30 @@ TBD - created by archiving change add-chat-ui-baseline. Update Purpose after arc
 
 - **WHEN** 前一轮次流式块已收尾（stopReason 已到达），新一轮次开始流式
 - **THEN** 新轮次首 chunk 开启新块，不追加到上一轮已收尾的行
+
+### Requirement: 视图尾部跟随
+
+聊天窗口可见时，内容追加（流式块增长 / 历史插入）在视图位于 buffer 尾部（判定容差为实现参数，设计值 1 行）的条件下自动滚动到最新内容；用户滚动离开尾部后暂停跟随（历史阅读不被打断），视图回到尾部后恢复。无窗口显示（headless）时不执行跟随且不报错。
+
+#### Scenario: 尾部跟随
+
+- **WHEN** 视图位于 buffer 尾部（容差内）且流式内容增长
+- **THEN** 视图滚动到最新内容，光标到达最新内容行（输入区编辑中则光标留在输入区，见常驻输入区的跟随例外）
+
+#### Scenario: 上翻打断
+
+- **WHEN** 用户将视图滚动离开尾部后 agent 继续输出
+- **THEN** 视图保持用户所在位置不动，不被追加内容拉动
+
+#### Scenario: 回底恢复
+
+- **WHEN** 视图离开尾部后用户滚回 buffer 尾部，随后内容继续追加
+- **THEN** 跟随恢复，视图继续跟随最新内容
+
+#### Scenario: 无窗口静默
+
+- **WHEN** 聊天 buffer 无窗口显示（headless）且内容追加
+- **THEN** 不执行任何滚动，无报错
 
 ### Requirement: busy 状态指示
 
