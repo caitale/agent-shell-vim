@@ -177,15 +177,18 @@ enddef
 # 视图尾部跟随（design D1-D5，2026-11-29）
 # 采样：追加前在目标窗口上下文求值（win_getid 通道——窗口号传 win_execute 是
 # 静默 no-op，-es 与 --not-a-term 双环境实测，见 change add-scroll-follow D0）
+# 跨语境坑（2026-12-05 用户 vim9script vimrc 实测 E1126）：win_execute 的
+# 命令字符串继承调用方脚本语境——vim9 def 内 'let g:...' 直接 E1126。
+# 唯一双语境安全通道：setbufvar/getbufvar（buf 变量读写无语句语境依赖）
 def TailFollowSampled(): bool
   var b = bufnr(BUFNAME)
   var w = b == -1 ? -1 : bufwinnr(b)
   if w == -1
     return false
   endif
-  win_execute(win_getid(w), 'let g:as_tail = line("w$") >= line("$") - 1')
-  var res = get(g:, 'as_tail', false)
-  unlet! g:as_tail
+  win_execute(win_getid(w), 'call setbufvar(bufnr(), "as_tail", line("w$") >= line("$") - 1)')
+  var res = getbufvar(b, 'as_tail', false)
+  setbufvar(b, 'as_tail', '')  # 清理（防串读）
   return res
 enddef
 
@@ -197,9 +200,9 @@ def FollowTail(target: number)
     return
   endif
   var wid = win_getid(w)
-  win_execute(wid, 'let g:as_dot = line(".")')
-  var dot = get(g:, 'as_dot', 0)
-  unlet! g:as_dot
+  win_execute(wid, 'call setbufvar(bufnr(), "as_dot", line("."))')
+  var dot = getbufvar(b, 'as_dot', 0)
+  setbufvar(b, 'as_dot', 0)
   win_execute(wid, $'normal! {target}G')
   if dot > input_lnum
     # 光标在输入区：平移回输入区（行数已 +，原相对位置恢复）
