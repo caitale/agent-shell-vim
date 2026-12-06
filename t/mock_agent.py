@@ -330,6 +330,11 @@ def main():
     sys.stdout.write("\n")
     sys.stdout.write("noise-not-json\n")
     sys.stdout.flush()
+    # MOCK_STDERR_DIAG=1：向 stderr 写诊断日志（模拟 claude-agent-acp 的
+    # phase 计时类 DEBUG 行——verbose 分级测试素材：无 error 特征词 → [LOG]）
+    if os.environ.get("MOCK_STDERR_DIAG") == "1":
+        sys.stderr.write("[session/create] phase=validate-cwd durationMs=0 totalMs=0\n")
+        sys.stderr.flush()
     # edit 夹具基准文件（测试断言的盘上初态；测试也可前置覆盖）
     with open(EDIT_TARGET, "w") as f:
         f.write(EDIT_OLD)

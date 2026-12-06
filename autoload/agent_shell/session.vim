@@ -151,8 +151,12 @@ def OnLineCb(line: string)
   OnLine(line)
 enddef
 
+# stderr 分级（2026-12-06：用户开 verbose 时 claude 适配器诊断日志被全染红）——
+# 真实适配器 stderr 是诊断流：phase 计时/authStatus 探测等全是 DEBUG 级，
+# 含真错误特征词才标 ERR，其余标 LOG（灰色）；分级词表保守（宁红勿漏）
 def OnStderrCb(line: string)
-  render.Log('ERR', line)
+  var kind = line =~? 'error\|fatal\|panic\|unhandled' ? 'ERR' : 'LOG'
+  render.Log(kind, line)
 enddef
 
 export def Stop()

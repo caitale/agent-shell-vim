@@ -169,7 +169,7 @@ let g:agent_shell_agents = {
 | 变量 | 作用 | 默认 |
 |---|---|---|
 | `g:agent_shell_agents` | 自定义 preset 表（上） | `{}` |
-| `g:agent_shell_verbose` | 非 0 透传 agent stderr（排障） | 0 |
+| `g:agent_shell_verbose` | 非 0 透传 agent stderr（按内容分级：含 error/fatal 等特征词标 `[ERR]`，诊断日志标 `[LOG]`） | 0 |
 | `g:agent_shell_debug` | 非空时原始 JSONL 双向落盘路径 | `''` |
 | `g:agent_shell_layout` | 窗口布局：`'bottom'` \| `'right'` | `'bottom'` |
 | `g:agent_shell_right_width` | right 布局宽度（列） | 46 |
@@ -186,7 +186,7 @@ UI 说明：轮次进行中聊天窗口状态行显示旋转 busy 指示；工�
 ## 测试
 
 ```sh
-./t/run.sh        # headless 全链路（115 断言，零 token）
+./t/run.sh        # headless 全链路（119 断言，零 token）
 
 traffic 回放（M5-b）：`t/replay/` 里的真实流量样本（claude/pi 录制）经 `:AgentReplay <file>` 回放驱动全解析链——mock 夹具验证"契约被正确建模"，回放验证"契约本身没被误读"（两者互补）。录制指南见 `t/replay/README.md`。
 # 真实 agent 冒烟（手动，耗 token）：

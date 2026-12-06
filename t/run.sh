@@ -23,6 +23,9 @@ cat /tmp/as_stream_mode_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/nu
 # 视图尾部跟随（add-scroll-follow：真实窗口 + 光标锚断言）
 vim -Nu NONE -n -es -S t/test_scroll_follow.vim -c 'qa!' || true
 cat /tmp/as_scroll_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+# verbose stderr 分级（2026-12-06：适配器诊断日志 [LOG] 不再染红）
+MOCK_STDERR_DIAG=1 vim -Nu NONE -n -es -S t/test_verbose_stderr.vim -c 'qa!' || true
+cat /tmp/as_verbose_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
 # M5 steering：四模式子进程
 for SMODE in preset_none new_turn err queued queued_reject; do
   MOCK_STEER=$SMODE vim -Nu NONE -n -es -S t/test_steer_modes.vim -c 'qa!' || true

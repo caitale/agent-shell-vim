@@ -435,7 +435,7 @@ def SetupHighlight(win: number)
   var hl: list<string> = [
     'You  Identifier', 'Steer Special', 'AI   String', 'TOOL Special', 'PLAN Statement',
     'PERM WarningMsg', 'ERR  ErrorMsg', 'USE  Comment', 'CMD  Comment',
-    'ACP  Comment', 'Sep  NonText',
+    'ACP  Comment', 'Sep  NonText', 'LOG  Comment',
   ]
   win_execute(win_getid(win), [
     'syntax match AgentShellYou  "^\[你]"',
@@ -445,6 +445,7 @@ def SetupHighlight(win: number)
     'syntax match AgentShellPLAN "^\[PLAN]"',
     'syntax match AgentShellPERM "^\[PERM]"',
     'syntax match AgentShellERR  "^\[ERR]"',
+    'syntax match AgentShellLOG  "^\[LOG]"',
     'syntax match AgentShellUSE  "^\[USE]"',
     'syntax match AgentShellCMD  "^\[CMD]"',
     'syntax match AgentShellACP  "^\[ACP]"',
