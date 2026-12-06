@@ -146,6 +146,40 @@ export def StartWithPendingLoad(entry: dict<any>)
   Start(preset_name)
 enddef
 
+# 交互选 agent 并启动（2026-12-06：反哺自用户 vimrc 的 <leader>ap）
+# - inputlist 数字选择（0/关列表 = 取消，取消不 echo 防 hit-enter 多按）
+# - 运行中的 preset 标记且选中即幂等（不白白丢会话）
+# - 换 agent 先 Stop 再 Start（同步 job_stop 无竞态）；选择后顺带开窗
+export def Pick()
+  var names = presets.Names()
+  if empty(names)
+    echohl WarningMsg
+    echo '没有可用的 agent preset'
+    echohl None
+    return
+  endif
+  var running = protocol.Running() ? current_preset : ''
+  var rows: list<string> = ['选择 agent（输入序号，0 取消）:']
+  for i in range(len(names))
+    var mark = names[i] ==# running ? '  <- 运行中' : ''
+    add(rows, printf('%d. %s%s', i + 1, names[i], mark))
+  endfor
+  var choice = inputlist(rows)
+  if choice < 1 || choice > len(names)
+    return
+  endif
+  var name = names[choice - 1]
+  if name ==# running
+    echo $'agent「{name}」已在运行'
+    return
+  endif
+  if running !=# ''
+    Stop()
+  endif
+  Start(name)
+  render.Open()
+enddef
+
 # protocol 行回调
 def OnLineCb(line: string)
   OnLine(line)

@@ -3,6 +3,7 @@ vim9script
 #
 # 命令：
 #   :AgentStart [preset]   启动 agent（默认 mock）并握手
+#   :AgentPick             交互选择 agent 并启动（运行中标记；换 agent 自动先停）
 #   :AgentStop             停止 agent
 #   :AgentOpen [right|bottom]  打开聊天窗口（默认 bottom；g:agent_shell_layout 可改默认）
 #   :AgentSend <text>      发送一条 prompt（headless/脚本友好）
@@ -43,6 +44,7 @@ def DiffStatusEcho()
 enddef
 
 command! -nargs=? -complete=custom,AgentShellPresetComp AgentStart call session.Start(<q-args>)
+command! AgentPick call session.Pick()
 command! -nargs=? AgentDiffReview call diff.Review(<q-args> != '' ? str2nr(<q-args>) : -1)
 command! AgentDiffAccept call diff.Accept()
 command! AgentDiffReject call diff.Reject()

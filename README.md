@@ -49,6 +49,7 @@ Plug 'caitale/agent-shell-vim'
 
 ```vim
 :AgentStart          " 启动默认 preset（mock）并握手
+:AgentPick           " 交互选择 agent（数字选择；运行中标记；换 agent 自动先停）
 :AgentOpen right     " 右侧垂直分割打开聊天窗口（默认 bottom 底部分割）
 " 聊天 buffer 尾部是常驻输入区（── input ── 分隔线之下）：
 "   多行编辑后按 <CR> 发送（normal/insert 模式均可）
@@ -56,6 +57,7 @@ Plug 'caitale/agent-shell-vim'
 " 权限请求到达后按 y（允许）/ n（拒绝）
 :AgentSend hello     " 脚本化发送（不经输入区）
 :AgentStop
+" 推荐映射：nnoremap <leader>ap :AgentPick<CR>
 ```
 
 ## 改动审查（M2）
@@ -186,7 +188,7 @@ UI 说明：轮次进行中聊天窗口状态行显示旋转 busy 指示；工�
 ## 测试
 
 ```sh
-./t/run.sh        # headless 全链路（119 断言，零 token）
+./t/run.sh        # headless 全链路（123 断言，零 token）
 
 traffic 回放（M5-b）：`t/replay/` 里的真实流量样本（claude/pi 录制）经 `:AgentReplay <file>` 回放驱动全解析链——mock 夹具验证"契约被正确建模"，回放验证"契约本身没被误读"（两者互补）。录制指南见 `t/replay/README.md`。
 # 真实 agent 冒烟（手动，耗 token）：
