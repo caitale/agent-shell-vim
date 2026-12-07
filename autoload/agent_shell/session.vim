@@ -55,6 +55,11 @@ var last_set_mode = ''
 var steer_mode = 'unknown'   # unknown | native | queued | none
 var id_steer = 0
 var steer_probe_fails = 0
+# add-context-and-cancel：轮次取消状态（design D1）与待发上下文（design D4）
+var cancelling = false       # 取消请求进行中（防重复 + stopReason 呈现区分）
+var cancel_timer = 0
+var pending_ctx: list<dict<any>> = []   # 待发上下文（图片槽 pending_image 保持不动——M4 契约）
+var embed_ctx_capable = false # 握手 agentCapabilities.promptCapabilities.embeddedContext
 
 export def Running(): bool
   return protocol.Running()
@@ -96,6 +101,57 @@ enddef
 
 export def PendingImage(): dict<any>
   return copy(pending_image)
+enddef
+
+# ---------- 待发上下文管理（add-context-and-cancel，spec: prod-features） ----------
+
+export def PendingContext(): list<dict<any>>
+  return copy(pending_ctx)
+enddef
+
+# 携带模式对外只读查询（测试与 :AgentConfig 类展示用）
+export def ContextModeName(): string
+  return ContextMode()
+enddef
+
+export def AddContext(item: dict<any>): bool
+  if empty(item)
+    return false
+  endif
+  add(pending_ctx, copy(item))
+  render.ContextChanged()
+  # 反馈用 echom 而非历史日志：待发区本身是可视列表，再记一行是冗余
+  echom $'[agent-shell] 已加入待发上下文：{item->get("label", "?")}'
+  return true
+enddef
+
+export def RemoveContext(n: number): bool
+  if n < 1 || n > len(pending_ctx)
+    render.Log('CTX', $'序号无效（当前 {len(pending_ctx)} 项）')
+    return false
+  endif
+  var item = remove(pending_ctx, n - 1)
+  render.ContextChanged()
+  echom $'[agent-shell] 已移除待发上下文：{item["label"]}'
+  return true
+enddef
+
+export def ClearContext()
+  var n = len(pending_ctx)
+  pending_ctx = []
+  render.ContextChanged()
+  echom $'[agent-shell] 已清空待发上下文（{n} 项）'
+enddef
+
+export def ListContext()
+  if empty(pending_ctx)
+    render.Log('CTX', '待发上下文为空')
+    return
+  endif
+  for i in range(len(pending_ctx))
+    var c = pending_ctx[i]
+    render.Log('CTX', $'{i + 1}. {c["label"]}（{c->get("kind", "?")}）')
+  endfor
 enddef
 
 # ---------- 启动 / 停止 ----------
@@ -238,49 +294,159 @@ enddef
 
 # ---------- prompt 与权限（spec：acp-session） ----------
 
-export def SendPromptText(text: string)
-  if !EnsureReady()
+# 轮次取消（add-context-and-cancel，spec: acp-session「轮次取消」）
+# session/cancel 是 notification（无 id 无响应）——取消完成的唯一信号是原
+# prompt 请求回 stopReason=cancelled。busy 不在此清（提前清会让队列误出队）
+export def Cancel()
+  if cancelling
+    render.Log('UI', '取消请求已在进行中——等待 agent 停止')
     return
   endif
-  # M4 组包：text?（空文本且有图→仅 image block）+ 挂起图片
+  if !busy || !protocol.Running()
+    render.Log('UI', '当前没有进行中的轮次')
+    return
+  endif
+  # 不走 SendRaw：其失败尾部是 BusyClear()+ScheduleDequeue()——会让「取消失败」
+  # 变成「队列出队」（评审 B3）。直接判 Send 返回值；try/catch：桥死句柄未清时
+  # ch_sendraw 抛异常（Send 只识别 job 被置空）
+  var sent = false
+  try
+    sent = protocol.Send({jsonrpc: '2.0', method: 'session/cancel', params: {sessionId: session_id}})
+  catch
+    sent = false
+  endtry
+  if !sent
+    render.Log('ERR', '取消请求发送失败：agent 连接已断')
+    return
+  endif
+  cancelling = true
+  # 挂起权限：规范 MUST——以 outcome=cancelled 答复（取消≠拒绝）
+  if perm_id_pending != 0
+    SendRaw({
+      jsonrpc: '2.0',
+      id: perm_id_pending,
+      result: {outcome: {outcome: 'cancelled'}},
+    })
+    perm_id_pending = 0
+    render.Log('PERM', '权限请求随取消一并撤销')
+  endif
+  render.Log('ACP', '已请求取消，等待 agent 停止…')
+  var timeout = exists('g:agent_shell_cancel_timeout') ? g:agent_shell_cancel_timeout : 8000
+  cancel_timer = timer_start(timeout, CancelTimeout)
+enddef
+
+# 超时兜底（design D1）：agent 不响应 cancel——提示并清标志（允许重发）；不自动 Stop
+def CancelTimeout(_: number)
+  cancel_timer = 0
+  if !cancelling
+    return
+  endif
+  cancelling = false
+  render.Log('UI', 'agent 未响应取消——可重试 :AgentCancel 或 :AgentStop 强制停止')
+enddef
+
+# cancelling/cancel_timer 的清理**只在此一处**（design D1 评审 W1+复审）：
+# BusyClear 是所有轮次出口（stopReason / error / Stop / SendRaw 失败）的必经点，
+# 收口于此天然全覆盖——四处散写漏了 HandleResponse 的 error 分支
+def ClearCancelling()
+  cancelling = false
+  if cancel_timer != 0
+    timer_stop(cancel_timer)
+    cancel_timer = 0
+  endif
+enddef
+
+# 单一组包入口（add-context-and-cancel design D4，评审 B1）：只读槽组包，不清槽
+# text? + 挂起图片 + 待发上下文（embed→resource 块 / text→<attached:label> 包裹）
+def BuildBlocks(text: string): list<dict<any>>
   var blocks: list<dict<any>> = []
   if text !=# ''
     add(blocks, {type: 'text', text: text})
   endif
   if !empty(pending_image)
     add(blocks, {type: 'image', data: pending_image['b64'], mimeType: pending_image['mime']})
-    var img = pending_image
-    pending_image = {}
-    render.Log('IMG', $'附件已发送：{img["path"]}（{len(img["b64"])} chars）')
   endif
+  for c in pending_ctx
+    if ContextMode() ==# 'embed'
+      add(blocks, {type: 'resource', resource: {uri: c['uri'], mimeType: c['mime'], text: c['text']}})
+    else
+      add(blocks, {type: 'text', text: $'<attached:{c["label"]}>\n{c["text"]}\n</attached>'})
+    endif
+  endfor
+  return blocks
+enddef
+
+# 携带模式（design D4）：preset 声明 > 握手 embeddedContext 能力 > 默认 text
+# （pi 桥实测不声明——保守默认 universally 兼容）
+def ContextMode(): string
+  var preset = presets.Resolve(current_preset)
+  if !empty(preset) && preset->has_key('context_mode')
+    return preset['context_mode']
+  endif
+  return embed_ctx_capable ? 'embed' : 'text'
+enddef
+
+# 清槽——只在「确认提交」后调用（design D4：FirePrompt / FireSteer 两处 +
+# 首探成功后的 HandleSteerResult）。被拒绝/未提交的请求槽保持不动
+def CommitAttachments()
+  if !empty(pending_image)
+    render.Log('IMG', $'附件已发送：{pending_image["path"]}（{len(pending_image["b64"])} chars）')
+    pending_image = {}
+  endif
+  if !empty(pending_ctx)
+    var labels = pending_ctx->mapnew((_: number, c: dict<any>) => c['label'])
+    render.Log('CTX', $'上下文已携带 {len(pending_ctx)} 项：' .. labels->join('、'))
+    pending_ctx = []
+    render.ContextChanged()
+  endif
+enddef
+
+export def SendPromptText(text: string)
+  if !EnsureReady()
+    return
+  endif
+  var blocks = BuildBlocks(text)
   if empty(blocks)
     return
   endif
   if busy
-    Enqueue(blocks)
+    # 提交成功才清槽（design D5）：入队的 blocks 快照已含附件——出队不重复携带；
+    # 队列满被拒 = 未提交，附件保留
+    if Enqueue(blocks)
+      CommitAttachments()
+    endif
     return
   endif
   FirePrompt(blocks)
 enddef
 
 def FirePrompt(blocks: list<dict<any>>)
+  ClearCancelling()  # 新轮次起点防御（design D1）
   busy = true
   render.NotifyBusyChanged()
   SendRaw({
     jsonrpc: '2.0', id: protocol.NextId(), method: 'session/prompt',
     params: {sessionId: session_id, prompt: blocks},
   })
+  CommitAttachments()  # 唯一 Commit 点：普通发送 / 队列出队 / steer queued 降级共同出口
 enddef
 
 # M4 队列（design D2：B1/W2/W7）
-def Enqueue(blocks: list<dict<any>>)
+# 返回是否成功入队（add-context-and-cancel：满队被拒时调用方不清附件槽）
+def Enqueue(blocks: list<dict<any>>): bool
   var max = exists('g:agent_shell_queue_max') ? g:agent_shell_queue_max : 5
   if len(queue) >= max
     render.Log('QUEUE', $'队列已满（上限 {max}），本条被拒——请先 :AgentQueueClear')
-    return
+    if !empty(pending_ctx) || !empty(pending_image)
+      render.Log('QUEUE', '附件已保留在待发区')
+    endif
+    return false
   endif
   add(queue, {blocks: copy(blocks), sid: session_id})
-  render.Log('QUEUE', $'排队中（待发 {len(queue)} 条）——轮次结束自动发送')
+  var n_att = len(pending_ctx) + (empty(pending_image) ? 0 : 1)
+  var att_note = n_att > 0 ? $'（含附件 {n_att} 项）' : ''
+  render.Log('QUEUE', $'排队中（待发 {len(queue)} 条）{att_note}——轮次结束自动发送')
+  return true
 enddef
 
 export def QueueClear()
@@ -543,6 +709,12 @@ def HandleResponse(msg: dict<any>)
         steer_mode = 'native'
       endif
     endif
+    # embeddedContext 能力声明（add-context-and-cancel design D4）：claude 桥实测
+    # {promptCapabilities:{image:true, embeddedContext:true}}——嵌套在 agentCapabilities
+    # 内（两桥样本实证）；pi 桥不声明 → 默认 text 模式
+    var caps = type(result) == v:t_dict ? result->get('agentCapabilities', {}) : {}
+    var pc = type(caps) == v:t_dict ? caps->get('promptCapabilities', {}) : {}
+    embed_ctx_capable = type(pc) == v:t_dict && pc->get('embeddedContext', false) == true
     return
   endif
 
@@ -559,7 +731,13 @@ def HandleResponse(msg: dict<any>)
   endif
   if type(result) == v:t_dict && result->has_key('stopReason')
     var stop = result['stopReason']
-    render.Log('ACP', $'轮次结束 stopReason={stop}')
+    # 先读 cancelling 定文案，再 BusyClear 清标志（顺序反了文案永远「轮次结束」）
+    var was_cancelling = cancelling
+    if was_cancelling || stop ==# 'cancelled'
+      render.Log('ACP', $'轮次已取消 stopReason={stop}')
+    else
+      render.Log('ACP', $'轮次结束 stopReason={stop}')
+    endif
     perm_id_pending = 0  # W-5：挂起轮结束（含 steer 注入）关权限残留窗口
     steer_queued_ctx = false  # 轮次完成清 steer 语境
     BusyClear()
@@ -610,12 +788,14 @@ def BusyClear()
     render.NotifyBusyChanged()
   endif
   render.EndStream()  # 轮次结束收尾流式块（防跨轮次悬挂拼接）
+  ClearCancelling()  # 轮次出口必经点——取消状态在此收口清理（design D1）
   ScheduleDequeue()  # M4：轮次结束→队列依序接力
 enddef
 
 # M4 会话边界统一清理（design B1①/W1）：队列/附件/usage
 def ResetSessionState()
   render.EndStream()  # 会话切换收尾流式块（防跨会话悬挂拼接）
+  ClearCancelling()  # 会话切换也清取消状态（防御）
   if dequeue_timer != 0
     timer_stop(dequeue_timer)
     dequeue_timer = 0
@@ -627,6 +807,11 @@ def ResetSessionState()
   if !empty(pending_image)
     render.Log('IMG', '会话已结束，挂起附件清除')
     pending_image = {}
+  endif
+  if !empty(pending_ctx)
+    render.Log('CTX', $'会话已切换，待发上下文清空（{len(pending_ctx)} 项）')
+    pending_ctx = []
+    render.ContextChanged()
   endif
   usage_in = 0
   usage_out = 0
@@ -658,19 +843,16 @@ enddef
 
 # ---------- M5 steering（add-steering design D1/D2） ----------
 
-# 入口：组包+清槽一次完成（W-4）；分派按 steer_mode×busy 矩阵
+# 入口：BuildBlocks 只读组包（不清槽）；分派按 steer_mode×busy 矩阵。
+# 清槽时机（add-context-and-cancel design D4，评审 B1+复审）：原实现在能力判定
+# **之前**清 pending_image——none 拒绝时图静默丢失（M5-a 遗留 bug）。现在 Commit
+# 收口在「真正发出」处：FireSteer（native）/ 首探成功后的 HandleSteerResult /
+# -32601 降级经 SteerQueued→FirePrompt。被拒绝或探测失败的请求槽保持不动
 export def SteerText(text: string)
   if !EnsureReady()
     return
   endif
-  var blocks: list<dict<any>> = []
-  if text !=# ''
-    add(blocks, {type: 'text', text: text})
-  endif
-  if !empty(pending_image)
-    add(blocks, {type: 'image', data: pending_image['b64'], mimeType: pending_image['mime']})
-    pending_image = {}
-  endif
+  var blocks = BuildBlocks(text)
   if empty(blocks)
     render.Log('STEER', '输入区为空')
     return
@@ -688,7 +870,8 @@ export def SteerText(text: string)
     SteerQueued(blocks)
     return
   endif
-  # unknown：首探（idle 也探——B1' 裁决）——回显延迟到结果确认（防降级双显：native 才回显）
+  # unknown：首探（idle 也探——B1' 裁决）——回显与 Commit 都延迟到结果确认
+  # （发出时不 Commit：探测失败附件不能凭空丢——复审 FAIL 项）
   steer_last_blocks = copy(blocks)
   id_steer = protocol.NextId()
   SendRaw({
@@ -718,6 +901,7 @@ def FireSteer(blocks: list<dict<any>>)
     jsonrpc: '2.0', id: id_steer, method: '_session/steering',
     params: {sessionId: session_id, prompt: blocks},
   })
+  CommitAttachments()  # native 直发——确认提交点（design D4）
   # B2：本地回显仅 native（W-1：queued 由 agent 回推防双显）
   EchoSteerText(blocks)
 enddef
@@ -732,11 +916,11 @@ def SteerQueued(blocks: list<dict<any>>)
   endif
   if busy
     render.Log('STEER', '排队语义：已交由 agent 服务端排队')
-    FirePrompt(blocks)
   else
     render.Log('STEER', '排队语义：空闲态按普通消息发送')
-    FirePrompt(blocks)
   endif
+  # 自身不 Commit——FirePrompt 是唯一 Commit 点（防双清，复审）
+  FirePrompt(blocks)
 enddef
 
 def HandleSteerResult(result: any)
@@ -750,6 +934,13 @@ def HandleSteerResult(result: any)
     EchoSteerText(steer_last_blocks)
   endif
   steer_last_blocks = []
+  # 首探成功 = 确认提交——此刻才 Commit（design D4 复审修正）。
+  # 只在 was_probe 时 Commit：native 态的 FireSteer 已 Commit（槽已空，再 Commit
+  # 是空操作）——但若首探期间用户又注入了新附件，无条件 Commit 会误清它们
+  # （它们不在首探快照里）。was_probe 守卫把 Commit 严格限定在首探路径
+  if was_probe
+    CommitAttachments()
+  endif
   if outcome ==# 'injected'
     render.Log('STEER', '↪ 已注入当前轮次')
   elseif outcome ==# 'startedNewTurn'
@@ -763,7 +954,7 @@ enddef
 
 def HandleSteerError(err: dict<any>)
   if err->get('code', 0) == -32601
-    # 方法不存在 → 降级 queued + 重发本次内容
+    # 方法不存在 → 降级 queued + 重发本次内容（快照经 FirePrompt 单次 Commit）
     steer_mode = 'queued'
     steer_probe_fails = 0
     render.Log('STEER', 'agent 不支持 steering 方法——降级为服务端排队语义')
@@ -774,7 +965,19 @@ def HandleSteerError(err: dict<any>)
     endif
     return
   endif
-  # 其他错误：计数收敛（W3：连续 3 次 → none）
+  # 其他错误：清快照、槽不动——附件保留（spec「未成功提交不清空」，复审 FAIL 项）
+  if !empty(steer_last_blocks)
+    steer_last_blocks = []
+    if !empty(pending_ctx) || !empty(pending_image)
+      render.Log('STEER', '附件已保留在待发区')
+    endif
+  endif
+  # 取消期间到达的 steer 错误不计入探测收敛（design D3：轮次被取消导致的
+  # 错误不是能力信号，防 steering 假降级）
+  if cancelling
+    render.Log('ERR', $'steering 失败（{err->get("code", "?")}）：{err->get("message", "")}（轮次取消中，不计入能力探测）')
+    return
+  endif
   steer_probe_fails += 1
   render.Log('ERR', $'steering 失败（{err->get("code", "?")}）：{err->get("message", "")}')
   if steer_probe_fails >= 3
@@ -896,7 +1099,8 @@ export def AttachImage(path: string)
 enddef
 
 def SendRaw(msg: dict<any>)
-  protocol.DumpOutgoing(json_encode(msg))
+  # 落盘已收口到 protocol.Send（add-context-and-cancel：cancel 走 Send 直发通道，
+  # 落盘点必须唯一——否则排障时 cancel 流量缺失）
   if !protocol.Send(msg)
     render.Log('ERR', '发送失败：agent 未运行')
     BusyClear()

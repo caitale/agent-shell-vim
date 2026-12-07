@@ -13,7 +13,19 @@ vim9script
 # 配置（均可在 vimrc 设置）：
 #   g:agent_shell_agents   自定义 agent 表 {name: {cmd: [...], desc: '...'}}，
 #                          与内置同名时用户定义优先
-#   g:agent_shell_verbose  非 0 时透传 agent stderr 到聊天 buffer（排障用）
+#   :AgentSteer [text]    轮次中转向（M-CR 同效；带参直发）
+#   :AgentReplay <file>    回放 JSONL 流量样本（零 token 回归测试）
+#   :AgentCancel           取消当前轮次（会话保活；normal 态 <C-c> 同效）
+#   :AgentAddFile [path]   注入文件到待发上下文（无参=当前 buffer）
+#   :AgentAddSelection     注入 visual 选区到待发上下文
+#   :AgentAddDiagnostic [line|buffer]  注入 quickfix 诊断（默认光标行）
+#   :AgentContextList / :AgentContextRemove N / :AgentContextClear  待发上下文管理
+#
+# 配置（均可在 vimrc 设置）：
+#   g:agent_shell_agents   自定义 agent 表 {name: {cmd: [...], desc: '...'}}，
+#                          与内置同名时用户定义优先；可选 context_mode: 'embed'|'text'
+#                          声明上下文携带模式（缺省按握手能力，未声明则 text）
+#   g:agent_shell_verbose  非 0 时透传 agent stderr 到聊天 buffer（排障用；按内容分级）
 #   g:agent_shell_debug    非空时为原始 JSONL 落盘路径（协议排障/回放）
 #   g:agent_shell_layout   窗口布局默认值：'bottom'（默认）| 'right'
 #   g:agent_shell_right_width  right 布局宽度（默认 46）
@@ -24,6 +36,8 @@ vim9script
 #   g:agent_shell_registry_path  会话登记表路径（默认 ~/.cache/agent-shell-vim/sessions.json）
 #   g:agent_shell_queue_max     prompt 队列上限（默认 5）
 #   g:agent_shell_no_tab_map    非 0 时不注册输入区 Tab 补全映射（completefunc 仍可用）
+#   g:agent_shell_cancel_timeout  取消超时毫秒（默认 8000；超时提示可重试/强制停止）
+#   g:agent_shell_context_max_bytes  单个上下文附件字节上限（默认 262144）
 
 # 踩坑规避（spike 实证）：命令定义一律 command! X call Func()，
 # 禁止 lambda 内联（静默 no-op）；命令名与函数名解耦（E117）。
@@ -36,6 +50,7 @@ import autoload '../autoload/agent_shell/diff.vim'
 import autoload '../autoload/agent_shell/sessions.vim'
 import autoload '../autoload/agent_shell/complete.vim'
 import autoload '../autoload/agent_shell/replay.vim'
+import autoload '../autoload/agent_shell/context.vim'
 
 def DiffStatusEcho()
   for e in diff.Status()
@@ -66,6 +81,21 @@ command! AgentConfig call session.ShowConfig()
 command! -nargs=1 AgentImage call session.AttachImage(<q-args>)
 command! -nargs=? AgentSteer call sessions.SteerDispatch(<q-args>)
 command! -nargs=1 AgentReplay call replay.RunAndReport(expand(<q-args>))
+# 轮次取消（add-context-and-cancel）
+command! AgentCancel call session.Cancel()
+# 上下文注入——依赖调用时的编辑窗口上下文（当前 buffer/光标行/选区标记），
+# 用 <cmd> 映射形态调用可保证在原窗口求值（design D8）
+command! -nargs=? -complete=file AgentAddFile call context.AddFile(<q-args>)
+command! AgentAddSelection call context.AddSelection()
+command! -nargs=? -complete=custom,AgentShellDiagScope AgentAddDiagnostic call context.AddDiagnostic(<q-args>)
+# 待发上下文管理
+command! AgentContextList call session.ListContext()
+command! -nargs=1 AgentContextRemove call session.RemoveContext(str2nr(<q-args>))
+command! AgentContextClear call session.ClearContext()
+
+def g:AgentShellDiagScope(_arglead: string, _1: string, _2: number): string
+  return "line\nbuffer"
+enddef
 
 # preset 名补全（转发到 presets 模块；解耦命名避免 E117）
 def g:AgentShellPresetComp(arglead: string, _1: string, _2: number): string

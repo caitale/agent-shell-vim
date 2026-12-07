@@ -58,6 +58,8 @@ Plug 'caitale/agent-shell-vim'
 "   换行方式：粘贴多行，或 insert 模式 <C-V><CR>
 " 权限请求到达后按 y（允许）/ n（拒绝）
 :AgentSend hello     " 脚本化发送（不经输入区）
+:AgentCancel         " 取消当前轮次（会话保活；normal 态 <C-c> 同效）
+:AgentAddSelection   " visual 选区一键入上下文（文件/诊断见「上下文注入」章节）
 :AgentStop
 " 推荐映射：nnoremap <leader>ap :AgentPick<CR>
 ```
@@ -92,6 +94,45 @@ agent 修改文件后，改动进入待审查队列，聊天中的 TOOL 折叠�
 ```
 
 状态行会显示 busy 旋转指示与累计 token 简报。
+
+## 取消轮次
+
+```vim
+:AgentCancel             " 取消当前轮次（聊天窗口 normal 态按 <C-c> 同效）
+```
+
+agent 停止后轮次以 `stopReason=cancelled` 收尾，**会话保活**——可继续发送下一条。挂起的权限请求随取消一并撤销（以 `cancelled` 结果答复，规范要求）。取消不是即时的：发出到 agent 实际停止之间 busy 指示保持，请等「轮次已取消」。
+
+agent 不响应时（默认 8 秒超时，`g:agent_shell_cancel_timeout` 可调）提示可重试或 `:AgentStop` 强制停止——不自动杀进程（会丢会话状态）。insert 模式下 `<C-c>` 保持原生「中断输入」语义，不触发取消。
+
+## 上下文注入
+
+把代码上下文作为附件带进对话——不用复制粘贴，也不用 `@` 文件路径让 agent 自己去读：
+
+```vim
+:AgentAddFile [path]         " 注入文件全文（无参 = 当前 buffer）
+:AgentAddSelection           " 注入 visual 选区（先选中，退出 visual 后执行）
+:AgentAddDiagnostic [line|buffer]  " 注入 quickfix 诊断（默认光标行；buffer = 整个文件）
+:AgentContextList            " 查看待发上下文
+:AgentContextRemove N        " 按序号移除
+:AgentContextClear           " 清空
+
+" 推荐映射（命令依赖调用时的编辑窗口——用 <cmd>/直接命令形态，别在聊天窗里调）
+xnoremap <silent> <leader>as :AgentAddSelection<CR>
+nnoremap <silent> <leader>af :AgentAddFile<CR>
+nnoremap <silent> <leader>ad :AgentAddDiagnostic<CR>
+```
+
+注入的内容进入**待发区**（聊天 buffer 里的 `[CTX]` 列表），随下一次发送携带，不单独触发轮次——注入后写一句话再 `<CR>`；只带附件不打字也可以直接发送。附件在**成功提交**时才清空：因队列满、agent 不支持转向、能力探测失败而未发出的请求，附件保留在待发区不丢。
+
+携带模式（`preset.context_mode`，缺省按握手能力自动判定）：
+
+| 模式 | 形态 | 适用 |
+|---|---|---|
+| `embed`（claude 默认） | ACP resource 块 `{type:'resource', resource:{uri, mimeType, text}}` | 握手声明 `promptCapabilities.embeddedContext` 的桥 |
+| `text`（其余默认） | `<attached:标签>` 包裹的文本块 | 未声明能力的桥（pi 实测不声明）——universally 兼容 |
+
+诊断走 quickfix 通用路径（ALE / vim-lsp / CoC 等都会 populate）：条目需有行号，失效条目自动过滤。诊断在 loclist 里的插件首版不支持，需先 `:copen` 转换。单个附件上限 256KB（`g:agent_shell_context_max_bytes`），超限截断并标注原大小。
 
 ## 中途转向 steering（M5）
 
@@ -184,13 +225,15 @@ let g:agent_shell_agents = {
 | `g:agent_shell_registry_path` | 会话登记表路径 | `~/.cache/…/sessions.json` |
 | `g:agent_shell_queue_max` | prompt 队列上限 | 5 |
 | `g:agent_shell_no_tab_map` | 不注册输入区 Tab 补全映射 | 0 |
+| `g:agent_shell_cancel_timeout` | 取消超时毫秒（超时后提示可重试/强制停止） | 8000 |
+| `g:agent_shell_context_max_bytes` | 单个上下文附件字节上限（超限截断） | 262144 |
 
-UI 说明：轮次进行中聊天窗口状态行显示旋转 busy 指示；工具调用渲染为折叠块（自定义 marker `«as»`，`zo/zc` 开合）。聊天窗口视图默认跟随最新内容（流式输出自动滚底）；上翻阅读历史即暂停跟随，`G` 回到底部自动恢复。
+UI 说明：轮次进行中聊天窗口状态行显示旋转 busy 指示；工具调用渲染为折叠块（自定义 marker `«as»`，`zo/zc` 开合）。聊天窗口视图默认跟随最新内容（流式输出自动滚底）；上翻阅读历史即暂停跟随，`G` 回到底部自动恢复。待发上下文以 `[CTX]` 列表呈现在聊天 buffer，随下次发送携带。
 
 ## 测试
 
 ```sh
-./t/run.sh        # headless 全链路（123 断言，零 token）
+./t/run.sh        # headless 全链路（181 断言，零 token）
 
 traffic 回放（M5-b）：`t/replay/` 里的真实流量样本（claude/pi 录制）经 `:AgentReplay <file>` 回放驱动全解析链——mock 夹具验证"契约被正确建模"，回放验证"契约本身没被误读"（两者互补）。录制指南见 `t/replay/README.md`。
 # 真实 agent 冒烟（手动，耗 token）：
@@ -201,9 +244,9 @@ CI：GitHub Actions，Vim 9.1/9.2 矩阵（`.github/workflows/test.yml`）。
 
 ## Roadmap
 
-**已交付**：M0 骨架 → M1 聊天 UI 基线 → M2 改动审查（vimdiff）→ M3 会话管理 → M4 生产力（补全/队列/成本/模式/图片）→ M5-a steering 中途转向 + M5-b traffic 回放 → **v0.2.0 真实试用驱动打磨**（流式拼接渲染 / 视图滚动跟随 / vim9 vimrc 兼容 / stderr 分级 / :AgentPick）。
+**已交付**：M0 骨架 → M1 聊天 UI 基线 → M2 改动审查（vimdiff）→ M3 会话管理 → M4 生产力（补全/队列/成本/模式/图片）→ M5-a steering 中途转向 + M5-b traffic 回放 → **v0.2.0 真实试用驱动打磨**（流式拼接渲染 / 视图滚动跟随 / vim9 vimrc 兼容 / stderr 分级 / :AgentPick）→ **轮次取消 + 上下文注入**（对拍 agentic.nvim 补齐的交互缺口：`<C-c>` 取消、文件/选区/诊断一键入上下文、待发附件可视管理）。
 
-**Backlog**（按用户反馈优先）：popup 预览、图片预览、多会话并行、编辑器↔终端互通。详见 `research/competitive-analysis/`。
+**Backlog**（按用户反馈优先）：后台保活多会话（切换不停轮次）、编辑器↔终端互通、popup 预览、图片预览。详见 `research/competitive-analysis/`。
 
 ## 目录
 

@@ -215,6 +215,80 @@ export def EndStream()
   stream_lnum = 0
 enddef
 
+# ---------- [CTX] 待发上下文区（add-context-and-cancel design D6） ----------
+# 可变区（非追加式历史）：每次列表变化原地重绘。锚不存行号——重绘时按标题
+# 文本全 buffer 扫描重定位（评审 N1 防漂移：历史增长不顶它走，但按文本找最稳）
+const CTX_TITLE = '[CTX] 待发上下文'
+
+# 返回待发区首行行号（无块返回 0）
+def CtxBlockLnum(): number
+  var b = bufnr(BUFNAME)
+  if b == -1
+    return 0
+  endif
+  var lines = getbufline(b, 1, '$')
+  var idx = match(lines, '^' .. escape(CTX_TITLE, '[') .. ' ')
+  return idx == -1 ? 0 : idx + 1
+enddef
+
+# 待发区共占行数（标题 + N 条目）；无块 0
+def CtxBlockHeight(): number
+  var start = CtxBlockLnum()
+  if start == 0
+    return 0
+  endif
+  var b = bufnr(BUFNAME)
+  var lines = getbufline(b, start + 1, '$')
+  var n = 0
+  for l in lines
+    if l !~# '^\[CTX\]   \d\+\. '
+      break
+    endif
+    n += 1
+  endfor
+  return 1 + n
+enddef
+
+# 列表变化时调用（session.AddContext/Remove/Clear/Commit/Reset → 此处）
+export def ContextChanged()
+  var b = ChatBuf()
+  var items = session.PendingContext()
+  var start = CtxBlockLnum()
+  var old_h = CtxBlockHeight()
+  var rows: list<string> = []
+  if !empty(items)
+    add(rows, $'{CTX_TITLE} {len(items)} 项（随下次发送携带，:AgentContextRemove N 移除）:')
+    for i in range(len(items))
+      var c = items[i]
+      var size = strlen(c->get('text', ''))
+      add(rows, $'[CTX]   {i + 1}. {c["label"]}（{c->get("kind", "?")}，{size} bytes）')
+    endfor
+  endif
+  # 重绘前采样跟随（与 LogLines 同语义——视区在尾部才跟随）
+  var follow = TailFollowSampled()
+  if start > 0
+    # 原地替换：先删旧块再在原位插新行（保持它在历史中的位置）
+    var at = start
+    if old_h > 0
+      deletebufline(b, start, start + old_h - 1)
+      input_lnum -= old_h
+    endif
+    if !empty(rows)
+      appendbufline(b, at - 1, rows)
+      input_lnum += len(rows)
+    endif
+  elseif !empty(rows)
+    # 新块：经 LogLines 插到分隔线上方
+    LogLines(rows)
+    return  # LogLines 已处理跟随
+  else
+    return  # 无块且无内容——无事
+  endif
+  if follow
+    FollowTail(input_lnum + 1)
+  endif
+enddef
+
 # tool_call 折叠块（design D3）：
 #   ▸ TOOL title: status «as»1
 #     <content>
@@ -334,7 +408,8 @@ export def SendInput()
   endwhile
   if last < start
     # B4：空输入但有挂起图片 → 放行（仅 image block 由 session 组包）
-    if empty(session.PendingImage())
+    # add-context-and-cancel：放行条件扩为「图片或待发上下文」（附件-only 是合法 prompt）
+    if empty(session.PendingImage()) && empty(session.PendingContext())
       echom '输入区为空'
       return
     endif
@@ -420,6 +495,9 @@ def SetupWindow(win: number)
   # M5 steering：<M-CR>（normal + insert；终端兼容见 README 附录）
   win_execute(wid, 'nnoremap <buffer> <M-CR> <ScriptCmd>agent_shell#render#SteerInput()<CR>')
   win_execute(wid, 'inoremap <buffer> <M-CR> <ScriptCmd>agent_shell#render#SteerInput()<CR>')
+  # 轮次取消：仅 normal 态 <C-c>（design D10）——insert 态不映射（那是用户中断
+  # 输入的习惯键）；inputlist 等交互 API 期间 <C-c> 走 Vim 原生中断，不受映射影响
+  win_execute(wid, 'nnoremap <buffer> <C-c> <ScriptCmd>agent_shell#session#Cancel()<CR>')
   SetupHighlight(win)
 enddef
 
@@ -435,7 +513,7 @@ def SetupHighlight(win: number)
   var hl: list<string> = [
     'You  Identifier', 'Steer Special', 'AI   String', 'TOOL Special', 'PLAN Statement',
     'PERM WarningMsg', 'ERR  ErrorMsg', 'USE  Comment', 'CMD  Comment',
-    'ACP  Comment', 'Sep  NonText', 'LOG  Comment',
+    'ACP  Comment', 'Sep  NonText', 'LOG  Comment', 'CTX  Todo',
   ]
   win_execute(win_getid(win), [
     'syntax match AgentShellYou  "^\[你]"',
@@ -449,6 +527,7 @@ def SetupHighlight(win: number)
     'syntax match AgentShellUSE  "^\[USE]"',
     'syntax match AgentShellCMD  "^\[CMD]"',
     'syntax match AgentShellACP  "^\[ACP]"',
+    'syntax match AgentShellCTX  "^\[CTX]"',
     $'syntax match AgentShellSep  "^{SEPARATOR}"',
   ])
   for h in hl

@@ -16,16 +16,25 @@ claude-agent-acp 实测六事件序列）：
 import json
 import os
 import sys
+import threading
+import time
 import uuid
 
 EDIT_TARGET = "/tmp/agent_shell_edit_test.txt"
 EDIT_OLD = "alpha\nbeta\ngamma\n"
 EDIT_NEW = "alpha\nBETA-CHANGED\ngamma\n"
 
+# stdout 写锁（add-context-and-cancel design D9）：MOCK_SLOW_TURN 的 daemon 线程
+# 与主线程（cancel 处理器）会同时 send()——不加锁 JSON 行会撕裂。
+# 用 RLock（可重入）：上层「先清 slow_prompt_id 再 respond」要持锁包住原子操作，
+# 而 respond→send 内部也取锁——普通 Lock 会自锁死（实现期实测）
+OUT_LOCK = threading.RLock()
+
 
 def send(obj):
-    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
+    with OUT_LOCK:
+        sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
 
 
 def notify(method, params):
@@ -45,6 +54,9 @@ class Agent:
         # 挂起的轮次：等待 client 回复权限请求后继续
         self.pending = None  # {"prompt_id":..., "perm_id":..., "text":..., "edit":bool}
         self.server_queue = []  # W-3：MOCK_STEER=queued 的服务端排队
+        # 慢轮次夹具状态（add-context-and-cancel design D9）
+        self.slow_prompt_id = None  # 慢轮当前的 prompt 句柄（cancel 处理器据此响应）
+        self.cancelled = False      # 每轮 run_turn 入口复位（否则第二轮立即被取消）
 
     # ---- helpers ----
     def chunk(self, session_update, content=None, **extra):
@@ -112,7 +124,9 @@ class Agent:
         elif method == "session/prompt":
             self.run_turn(rid, params)
         elif method == "session/cancel":
-            respond(rid, {})
+            # add-context-and-cancel：真实取消语义（design D2/D9）——
+            # notification 不回包；挂起轮以 stopReason=cancelled 收尾
+            self.handle_cancel(params)
         elif method == "session/set_mode":
             mid = params.get("modeId", "")
             if mid == "reject_me":
@@ -128,7 +142,51 @@ class Agent:
         else:
             respond(rid, error={"code": -32601, "message": f"unknown method: {method}"})
 
+    def start_slow_turn(self, prompt_id, seconds):
+        """慢轮次：每秒推一个 tick chunk；正常数完回 end_turn，被 cancel 回 cancelled。
+        单次响应保证：两处响应都「先清 slow_prompt_id 再 respond」且共用 OUT_LOCK。"""
+        self.slow_prompt_id = prompt_id
+        self.cancelled = False
+        # MOCK_CANCEL_IGNORE=1：模拟不响应取消的桥（超时兜底路径测试）
+        ignore_cancel = os.environ.get("MOCK_CANCEL_IGNORE") == "1"
+
+        def worker():
+            for i in range(1, seconds + 1):
+                time.sleep(1)
+                if self.cancelled and not ignore_cancel:
+                    return  # 线程退出；响应由 cancel 处理器发
+                self.chunk("agent_message_chunk", {"type": "text", "text": f"tick {i}\n"})
+            with OUT_LOCK:
+                if self.slow_prompt_id is not None:
+                    pid, self.slow_prompt_id = self.slow_prompt_id, None
+                    respond(pid, {"stopReason": "end_turn"})
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def handle_cancel(self, params):
+        """session/cancel（notification，无 id 不回包）。规范：agent 停止后
+        以 stopReason=cancelled 响应原 session/prompt 请求。"""
+        if os.environ.get("MOCK_CANCEL_IGNORE") == "1":
+            return  # 不响应：轮次照常跑完（超时测试）
+        self.cancelled = True
+        if self.pending:
+            # 权限挂起态（design D2）：先到者生效——置空 pending，
+            # 后到的 perm 答复因 pending 已空被 on_client_response 忽略
+            pid, self.pending = self.pending["prompt_id"], None
+            respond(pid, {"stopReason": "cancelled"})
+        elif self.slow_prompt_id is not None:
+            with OUT_LOCK:  # 与线程的「数完」响应互斥——只响应一次
+                pid, self.slow_prompt_id = self.slow_prompt_id, None
+                respond(pid, {"stopReason": "cancelled"})
+
     def run_turn(self, prompt_id, params):
+        # add-context-and-cancel：MOCK_SLOW_TURN=N 慢轮次夹具（design D9）
+        # daemon 线程每秒推一个计数 chunk 共 N 秒；主线程立即返回 stdin 循环——
+        # client 可在此期间发 session/cancel。与权限流互斥（不走下方权限分支）
+        slow = os.environ.get("MOCK_SLOW_TURN")
+        if slow:
+            self.start_slow_turn(prompt_id, int(slow))
+            return
         # W-3：queued 模式且当前轮挂起 → 服务端排队（当前轮完成后 drain）
         if os.environ.get("MOCK_STEER") in ("queued", "queued_reject") and self.pending:
             if os.environ.get("MOCK_STEER") == "queued_reject":
@@ -176,9 +234,14 @@ class Agent:
         if not self.pending or msg.get("id") != self.pending["perm_id"]:
             return
         outcome = (msg.get("result") or {}).get("outcome", {})
-        approved = outcome.get("outcome") == "selected" and outcome.get("optionId") == "allow_once"
         p = self.pending
         self.pending = None
+        # add-context-and-cancel（design D2）：规范 MUST——client 取消轮次时以
+        # outcome=cancelled 答复挂起权限。取消≠拒绝：不发「权限被拒绝」文案
+        if outcome.get("outcome") == "cancelled":
+            respond(p["prompt_id"], {"stopReason": "cancelled"})
+            return
+        approved = outcome.get("outcome") == "selected" and outcome.get("optionId") == "allow_once"
         if not approved:
             self.chunk("agent_message_chunk", {"type": "text", "text": "（权限被拒绝，任务中止）"})
             respond(p["prompt_id"], {"stopReason": "refusal"})

@@ -96,3 +96,5 @@ steering 响应的 outcome 呈现给用户：injected（已注入当前轮次）
 
 - **WHEN** steering 响应为错误（非 -32601 的其他错误）
 - **THEN** 错误呈现，当前轮次与会话状态不受影响
+
+> **交叉引用**：轮次取消期间到达的 steering 错误不计入能力探测失败计数——见 acp-session「取消与转向交叉」。steering 携带的附件清槽时机（确认提交后才清、被拒绝/探测失败保留）见 prod-features「未成功提交不清空」。

@@ -58,10 +58,12 @@ export def Stop()
 enddef
 
 # 发送一条 JSON-RPC 消息（dict 编码为单行 JSON + 换行）
+# 落盘在此（落盘点唯一——cancel 走本函数直发，不经 session.SendRaw）
 export def Send(msg: dict<any>): bool
   if job == null_job
     return false
   endif
+  DebugDump(json_encode(msg))
   ch_sendraw(job, json_encode(msg) .. "\n")
   return true
 enddef
@@ -88,7 +90,7 @@ def OnStderrRaw(line: string)
 enddef
 
 # 调试落盘：g:agent_shell_debug 非空时追加写原始行（双向流量均落盘：
-# 发送侧由 session 在组包后调 DumpOutgoing）
+# 接收侧 OnLineRaw / 发送侧 Send——落盘点唯一，任何经 protocol 出去的流量必被记录）
 def DebugDump(line: string)
   if exists('g:agent_shell_debug') && type(g:agent_shell_debug) == v:t_string && g:agent_shell_debug != ''
     try
@@ -97,8 +99,4 @@ def DebugDump(line: string)
       # 落盘失败不干扰协议流（vim9script 注释是 #，" 会被当字符串开头）
     endtry
   endif
-enddef
-
-export def DumpOutgoing(line: string)
-  DebugDump(line)
 enddef

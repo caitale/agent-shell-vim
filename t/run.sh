@@ -29,6 +29,18 @@ cat /tmp/as_verbose_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
 # :AgentPick 命令面（交互本体 headless 不可测——inputlist 会中断脚本；钉注册/寻址/名单）
 vim -Nu NONE -n -es -S t/test_pick_cmd.vim -c 'qa!' || true
 cat /tmp/as_pick_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+# add-context-and-cancel：轮次取消（MOCK_SLOW_TURN 慢轮次夹具）
+MOCK_SLOW_TURN=30 vim -Nu NONE -n -es -S t/test_cancel.vim -c 'qa!' || true
+cat /tmp/as_cancel_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+# add-context-and-cancel：上下文注入 + 权限挂起态取消
+vim -Nu NONE -n -es -S t/test_context.vim -c 'qa!' || true
+cat /tmp/as_context_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+# 取消超时兜底（桥不响应：MOCK_CANCEL_IGNORE）
+MOCK_SLOW_TURN=30 MOCK_CANCEL_IGNORE=1 vim -Nu NONE -n -es -S t/test_cancel_timeout.vim -c 'qa!' || true
+cat /tmp/as_cancel_to_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+# steering 首探错误时附件保留（复审 FAIL 项回归）
+MOCK_STEER=err vim -Nu NONE -n -es -S t/test_steer_err_ctx.vim -c 'qa!' || true
+cat /tmp/as_steer_err_ctx_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
 # M5 steering：四模式子进程
 for SMODE in preset_none new_turn err queued queued_reject; do
   MOCK_STEER=$SMODE vim -Nu NONE -n -es -S t/test_steer_modes.vim -c 'qa!' || true
