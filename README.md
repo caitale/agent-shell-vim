@@ -12,15 +12,17 @@
 
 ## 演示
 
-一段与 Claude Code 的日常协作（右侧聊天窗 + 改动审查 + 中途转向）：
+一段与 Claude Code 的日常协作（选 agent + 右侧聊天窗 + 改动审查 + 中途转向）：
 
 ```vim
-:AgentStart claude        " 启动 claude 桥（preset 可自定义命令）
-:AgentOpen right          " 右侧打开聊天窗口
+:AgentPick               " 交互选 agent（数字选择；换 agent 自动先停后启）
+:AgentStart claude       " 或直接启动 claude 桥（preset 可自定义命令）
+:AgentOpen right         " 右侧打开聊天窗口
 
 " ── 输入区写入 ──────────────────────────────
 " 帮我把 README 的安装章节补充 vim 8 的降级说明
-" <CR> 发送 → agent 流式回复；修改文件后 TOOL 折叠块出现（待审查）标记
+" <CR> 发送 → agent 流式回复（视图自动跟随滚底，上翻即停、G 回底恢复）；
+" 修改文件后 TOOL 折叠块出现（待审查）标记
 
 d                         " 光标在折叠块上按 d → 新 tab vimdiff 审查
 ]a                        " 接受改动（✓ 标记，回到聊天）
@@ -199,7 +201,7 @@ CI：GitHub Actions，Vim 9.1/9.2 矩阵（`.github/workflows/test.yml`）。
 
 ## Roadmap
 
-**已交付**：M0 骨架 → M1 聊天 UI 基线 → M2 改动审查（vimdiff）→ M3 会话管理 → M4 生产力（补全/队列/成本/模式/图片）→ M5-a steering 中途转向 + M5-b traffic 回放。
+**已交付**：M0 骨架 → M1 聊天 UI 基线 → M2 改动审查（vimdiff）→ M3 会话管理 → M4 生产力（补全/队列/成本/模式/图片）→ M5-a steering 中途转向 + M5-b traffic 回放 → **v0.2.0 真实试用驱动打磨**（流式拼接渲染 / 视图滚动跟随 / vim9 vimrc 兼容 / stderr 分级 / :AgentPick）。
 
 **Backlog**（按用户反馈优先）：popup 预览、图片预览、多会话并行、编辑器↔终端互通。详见 `research/competitive-analysis/`。
 
