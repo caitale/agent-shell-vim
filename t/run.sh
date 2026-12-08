@@ -41,6 +41,9 @@ cat /tmp/as_cancel_to_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
 # steering 首探错误时附件保留（复审 FAIL 项回归）
 MOCK_STEER=err vim -Nu NONE -n -es -S t/test_steer_err_ctx.vim -c 'qa!' || true
 cat /tmp/as_steer_err_ctx_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+# 上下文命令的映射形态（真实按键流：feedkeys，不用 :normal）
+vim -Nu NONE -n -es -S t/test_ctx_mappings.vim -c 'qa!' || true
+cat /tmp/as_ctx_map_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
 # M5 steering：四模式子进程
 for SMODE in preset_none new_turn err queued queued_reject; do
   MOCK_STEER=$SMODE vim -Nu NONE -n -es -S t/test_steer_modes.vim -c 'qa!' || true

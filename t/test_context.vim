@@ -104,10 +104,15 @@ catch
   call s:Check('visual_range_diag_accepted', 0)
 endtry
 call agent_shell#session#ClearContext()
-" 真实按键序列（行选区）：映射形态端到端
-xnoremap <silent> <leader>astest :AgentAddSelection<CR>
-execute "normal 2GVj\\astest"
-call s:Check('visual_mapping_e2e', map(agent_shell#session#PendingContext(), 'v:val.label') ==# ['as_ctx_sample.txt:2-3'])
+" 真实按键流的映射形态（visual 里按映射）由 t/test_ctx_mappings.vim 覆盖——
+" 那边用 feedkeys(..., 'x') 触发。这里不用 :normal：它会把命令行里敲的字符
+" 再过一遍映射，测不到真实路径（2026-12-08 实测：同一映射 :normal 失败、
+" feedkeys 成功）。本处只钉「命令行 range 形态与显式标记形态结果一致」
+call setpos("'<", [0, 2, 1, 0])
+call setpos("'>", [0, 3, 2147483647, 0])
+execute "'<,'>AgentAddSelection"
+call s:Check('visual_range_label', map(agent_shell#session#PendingContext(), 'v:val.label') ==# ['as_ctx_sample.txt:2-3'])
+call s:Check('visual_range_text', agent_shell#session#PendingContext()[0].text ==# "line two\nline three")
 call agent_shell#session#ClearContext()
 
 " ---- 4c. 当前 buffer 有未保存修改：注入 buffer 内容而非磁盘旧内容 ----
