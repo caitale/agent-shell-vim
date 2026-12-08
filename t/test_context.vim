@@ -86,6 +86,47 @@ execute 'buffer ' . bufnr('/tmp/as_ctx_sample2.txt')
 let s:sel_none = agent_shell#context#CollectSelection()
 call s:Check('selection_none_rejected', empty(s:sel_none))
 
+" ---- 4b. visual 模式调用命令（2026-12-08 实测踩坑回归）----
+" visual 按 ':' 自动带 '<,'> 范围——命令未声明 -range 时 E481。
+" 这是最真实的使用形态（visual 里按键映射），必须钉住
+execute 'buffer ' . s:buf
+try
+  execute "'<,'>AgentAddSelection"
+  call s:Check('visual_range_accepted', 1)
+catch
+  call s:Check('visual_range_accepted', 0)
+endtry
+call agent_shell#session#ClearContext()
+try
+  execute "'<,'>AgentAddDiagnostic"
+  call s:Check('visual_range_diag_accepted', 1)
+catch
+  call s:Check('visual_range_diag_accepted', 0)
+endtry
+call agent_shell#session#ClearContext()
+" 真实按键序列（行选区）：映射形态端到端
+xnoremap <silent> <leader>astest :AgentAddSelection<CR>
+execute "normal 2GVj\\astest"
+call s:Check('visual_mapping_e2e', map(agent_shell#session#PendingContext(), 'v:val.label') ==# ['as_ctx_sample.txt:2-3'])
+call agent_shell#session#ClearContext()
+
+" ---- 4c. 当前 buffer 有未保存修改：注入 buffer 内容而非磁盘旧内容 ----
+" 读磁盘会把已改掉的旧版本喂给 agent（误导）——须读 getbufline，标签标注未保存
+execute 'buffer ' . s:buf
+call setbufline(s:buf, 1, ['UNSAVED-EDIT'])
+call s:Check('unsaved_buffer_injected', agent_shell#context#CollectFile('').text =~# '^UNSAVED-EDIT')
+call s:Check('unsaved_buffer_labeled', agent_shell#context#CollectFile('').label =~# '（未保存）')
+" 指定路径仍读磁盘（磁盘上是原文）
+call s:Check('explicit_path_reads_disk', agent_shell#context#CollectFile('/tmp/as_ctx_sample.txt').text =~# '^line one')
+call writefile(['line one', 'line two', 'line three'], '/tmp/as_ctx_sample.txt')
+execute 'buffer! ' . s:buf
+call setbufvar(s:buf, '&modified', 0)
+call s:Check('saved_buffer_not_labeled', agent_shell#context#CollectFile('').label !~# '未保存')
+" 4b 的 ClearContext 清掉了第 1 步注入的文件——恢复，保证第 5 步前置
+" （待发区含 1 项 as_ctx_sample.txt，再加选区 = 2 项）
+call agent_shell#session#AddContext(s:ctx[0])
+call s:Check('ctx_restored_for_step5', len(agent_shell#session#PendingContext()) == 1)
+
 " ---- 5. 待发区管理与重绘 ----
 call agent_shell#session#AddContext(s:sel)
 call s:Check('ctx_block_two_items', s:Chat() =~# '\[CTX\] 待发上下文 2 项' && s:Chat() =~# '\[CTX\]   2\. as_ctx_sample\.txt:1-2')

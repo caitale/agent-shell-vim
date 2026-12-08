@@ -110,20 +110,29 @@ agent 不响应时（默认 8 秒超时，`g:agent_shell_cancel_timeout` 可调�
 把代码上下文作为附件带进对话——不用复制粘贴，也不用 `@` 文件路径让 agent 自己去读：
 
 ```vim
-:AgentAddFile [path]         " 注入文件全文（无参 = 当前 buffer）
-:AgentAddSelection           " 注入 visual 选区（先选中，退出 visual 后执行）
+:AgentAddFile [path]         " 注入文件全文（无参 = 当前 buffer 的当前内容，含未保存修改）
+:AgentAddSelection           " 注入 visual 选区（visual 模式下直接用，自动带范围）
 :AgentAddDiagnostic [line|buffer]  " 注入 quickfix 诊断（默认光标行；buffer = 整个文件）
 :AgentContextList            " 查看待发上下文
 :AgentContextRemove N        " 按序号移除
 :AgentContextClear           " 清空
 
-" 推荐映射（命令依赖调用时的编辑窗口——用 <cmd>/直接命令形态，别在聊天窗里调）
+" 推荐映射（在代码窗口用；别在聊天窗口里调——没有文件/选区上下文）
 xnoremap <silent> <leader>as :AgentAddSelection<CR>
 nnoremap <silent> <leader>af :AgentAddFile<CR>
 nnoremap <silent> <leader>ad :AgentAddDiagnostic<CR>
 ```
 
-注入的内容进入**待发区**（聊天 buffer 里的 `[CTX]` 列表），随下一次发送携带，不单独触发轮次——注入后写一句话再 `<CR>`；只带附件不打字也可以直接发送。附件在**成功提交**时才清空：因队列满、agent 不支持转向、能力探测失败而未发出的请求，附件保留在待发区不丢。
+典型用法：`V` 选中一段代码 → `<leader>as` → 切到聊天窗写一句「这段为什么慢」→ `<CR>`。注入的内容进入**待发区**（聊天 buffer 里的 `[CTX]` 列表），随下一次发送携带，不单独触发轮次——只带附件不打字也可以直接发送。
+
+几个容易踩的点：
+
+- **先启动 agent 再注入**：握手成功会新建会话，之前的待发上下文会被清空（有提示）
+- **`:AgentAddFile` 无参读的是 buffer 当前内容**，不是磁盘文件——改了没保存也能带上（标签标「（未保存）」，agent 知道这不是磁盘版本）。给路径则读磁盘
+- **`:AgentAddDiagnostic` 默认只取光标行**。取整个文件的诊断用 `:AgentAddDiagnostic buffer`
+- 诊断只读 quickfix（ALE / vim-lsp / CoC 都支持）。如果你的插件把诊断放在 loclist 里，先 `:copen` 转换
+
+附件在**成功提交**时才清空：因队列满、agent 不支持转向、能力探测失败而未发出的请求，附件保留在待发区不丢。
 
 携带模式（`preset.context_mode`，缺省按握手能力自动判定）：
 
@@ -233,7 +242,7 @@ UI 说明：轮次进行中聊天窗口状态行显示旋转 busy 指示；工�
 ## 测试
 
 ```sh
-./t/run.sh        # headless 全链路（181 断言，零 token）
+./t/run.sh        # headless 全链路（189 断言，零 token）
 
 traffic 回放（M5-b）：`t/replay/` 里的真实流量样本（claude/pi 录制）经 `:AgentReplay <file>` 回放驱动全解析链——mock 夹具验证"契约被正确建模"，回放验证"契约本身没被误读"（两者互补）。录制指南见 `t/replay/README.md`。
 # 真实 agent 冒烟（手动，耗 token）：

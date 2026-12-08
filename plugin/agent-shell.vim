@@ -83,11 +83,13 @@ command! -nargs=? AgentSteer call sessions.SteerDispatch(<q-args>)
 command! -nargs=1 AgentReplay call replay.RunAndReport(expand(<q-args>))
 # 轮次取消（add-context-and-cancel）
 command! AgentCancel call session.Cancel()
-# 上下文注入——依赖调用时的编辑窗口上下文（当前 buffer/光标行/选区标记），
-# 用 <cmd> 映射形态调用可保证在原窗口求值（design D8）
-command! -nargs=? -complete=file AgentAddFile call context.AddFile(<q-args>)
-command! AgentAddSelection call context.AddSelection()
-command! -nargs=? -complete=custom,AgentShellDiagScope AgentAddDiagnostic call context.AddDiagnostic(<q-args>)
+# 上下文注入——依赖调用时的编辑窗口上下文（当前 buffer/光标行/选区标记）。
+# 三个都带 -range：visual 模式按 ':' 会自动加 '<,'> 范围，不声明 -range 直接
+# E481「No range allowed」（实测踩坑——visual 里用映射调用必炸）。范围本身
+# 不消费，选区仍从 '< '> 标记读
+command! -nargs=? -range=0 -complete=file AgentAddFile call context.AddFile(<q-args>)
+command! -range=0 AgentAddSelection call context.AddSelection()
+command! -nargs=? -range=0 -complete=custom,AgentShellDiagScope AgentAddDiagnostic call context.AddDiagnostic(<q-args>)
 # 待发上下文管理
 command! AgentContextList call session.ListContext()
 command! -nargs=1 AgentContextRemove call session.RemoveContext(str2nr(<q-args>))

@@ -54,26 +54,35 @@ enddef
 export def CollectFile(path: string): dict<any>
   var buf = bufnr('%')
   var full = ''
+  var text = ''
+  var label_suffix = ''
   if path ==# ''
     if !buflisted(buf) || filereadable(expand('%:p')) == 0
       Err('当前 buffer 不是文件（指定路径试试：:AgentAddFile path/to/file）')
       return {}
     endif
     full = expand('%:p')
+    # 无参 = 当前 buffer：读 buffer 的**当前内容**而非磁盘文件——有未保存
+    # 修改时注入的才是用户眼前看到的（读磁盘会把已改掉的旧内容喂给 agent）
+    text = join(getbufline(buf, 1, '$'), "\n")
+    if getbufvar(buf, '&modified')
+      # 未保存标记写进标签，agent 与用户都知道这不是磁盘版本
+      label_suffix = '（未保存）'
+    endif
   else
     full = fnamemodify(path, ':p')
     if !filereadable(full)
       Err($'文件不存在：{full}')
       return {}
     endif
+    text = join(readfile(full), "\n")
   endif
-  var text = join(readfile(full), "\n")
   return {
     kind: 'file',
     uri: 'file://' .. full,
     mime: MimeOf(full),
     text: ClampText(text),
-    label: fnamemodify(full, ':t'),
+    label: fnamemodify(full, ':t') .. label_suffix,
   }
 enddef
 
