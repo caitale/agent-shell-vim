@@ -118,10 +118,15 @@ agent 不响应时（默认 8 秒超时，`g:agent_shell_cancel_timeout` 可调�
 :AgentContextClear           " 清空
 
 " 推荐映射（在代码窗口用；别在聊天窗口里调——没有文件/选区上下文）
-xnoremap <silent> <leader>as :AgentAddSelection<CR>
-nnoremap <silent> <leader>af :AgentAddFile<CR>
-nnoremap <silent> <leader>ad :AgentAddDiagnostic<CR>
+xnoremap <silent> <leader>as :AgentAddSelection<CR>            " 注入选区
+nnoremap <silent> <leader>af :AgentAddFile<CR>                " 注入当前文件
+nnoremap <silent> <leader>ad :AgentAddDiagnostic<CR>          " 注入光标行诊断
+nnoremap <silent> <leader>aD :AgentAddDiagnostic buffer<CR>   " 注入整个文件的诊断
+nnoremap <silent> <leader>ac :AgentContextClear<CR>           " 清空待发区
+nnoremap <silent> <leader>ar :AgentContextRemove 1<CR>        " 移除第 1 项（序号按需改）
 ```
+
+取消不需要映射：聊天窗口 normal 态按 `<C-c>`，或 `:AgentCancel`。想在代码窗口里也能取消，可以自己加 `nnoremap <leader>ax :AgentCancel<CR>`。
 
 典型用法：`V` 选中一段代码 → `<leader>as` → 切到聊天窗写一句「这段为什么慢」→ `<CR>`。注入的内容进入**待发区**（聊天 buffer 里的 `[CTX]` 列表），随下一次发送携带，不单独触发轮次——只带附件不打字也可以直接发送。
 
@@ -129,8 +134,10 @@ nnoremap <silent> <leader>ad :AgentAddDiagnostic<CR>
 
 - **先启动 agent 再注入**：握手成功会新建会话，之前的待发上下文会被清空（有提示）
 - **`:AgentAddFile` 无参读的是 buffer 当前内容**，不是磁盘文件——改了没保存也能带上（标签标「（未保存）」，agent 知道这不是磁盘版本）。给路径则读磁盘
-- **`:AgentAddDiagnostic` 默认只取光标行**。取整个文件的诊断用 `:AgentAddDiagnostic buffer`
+- **`:AgentAddDiagnostic` 默认只取光标所在的那一行**。要整个文件的诊断用 `buffer`
+- **在 visual 模式里用诊断映射，取的仍然是光标停的那一行**，不是整个选区。选中多行并不会把多行的诊断都带上——要整份文件的诊断请用 `buffer`
 - 诊断只读 quickfix（ALE / vim-lsp / CoC 都支持）。如果你的插件把诊断放在 loclist 里，先 `:copen` 转换
+- `:AgentContextList` 的输出写在聊天窗口里，在代码窗口执行后要切过去看
 
 附件在**成功提交**时才清空：因队列满、agent 不支持转向、能力探测失败而未发出的请求，附件保留在待发区不丢。
 
@@ -242,7 +249,7 @@ UI 说明：轮次进行中聊天窗口状态行显示旋转 busy 指示；工�
 ## 测试
 
 ```sh
-./t/run.sh        # headless 全链路（189 断言，零 token）
+./t/run.sh        # headless 全链路（204 断言，零 token）
 
 traffic 回放（M5-b）：`t/replay/` 里的真实流量样本（claude/pi 录制）经 `:AgentReplay <file>` 回放驱动全解析链——mock 夹具验证"契约被正确建模"，回放验证"契约本身没被误读"（两者互补）。录制指南见 `t/replay/README.md`。
 # 真实 agent 冒烟（手动，耗 token）：
