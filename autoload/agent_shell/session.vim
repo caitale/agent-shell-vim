@@ -377,7 +377,8 @@ def BuildBlocks(text: string): list<dict<any>>
 enddef
 
 # 携带模式（design D4）：preset 声明 > 握手 embeddedContext 能力 > 默认 text
-# （pi 桥实测不声明——保守默认 universally 兼容）
+# claude-agent-acp 与 pi-acp 都声明 embeddedContext（2026-12-09 真机实测两者
+# 均走 embed 并读出内容）；text 是给不声明该能力的桥准备的兜底
 def ContextMode(): string
   var preset = presets.Resolve(current_preset)
   if !empty(preset) && preset->has_key('context_mode')
@@ -711,7 +712,8 @@ def HandleResponse(msg: dict<any>)
     endif
     # embeddedContext 能力声明（add-context-and-cancel design D4）：claude 桥实测
     # {promptCapabilities:{image:true, embeddedContext:true}}——嵌套在 agentCapabilities
-    # 内（两桥样本实证）；pi 桥不声明 → 默认 text 模式
+    # 内（两桥样本实证）；pi-acp 同样声明 embeddedContext:true（2026-12-09 完整握手
+    # 实证）。不声明该能力的桥 → 默认 text 模式
     var caps = type(result) == v:t_dict ? result->get('agentCapabilities', {}) : {}
     var pc = type(caps) == v:t_dict ? caps->get('promptCapabilities', {}) : {}
     embed_ctx_capable = type(pc) == v:t_dict && pc->get('embeddedContext', false) == true

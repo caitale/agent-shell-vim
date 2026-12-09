@@ -145,8 +145,8 @@ nnoremap <silent> <leader>ar :AgentContextRemove 1<CR>        " 移除第 1 项�
 
 | 模式 | 形态 | 适用 |
 |---|---|---|
-| `embed`（claude 默认） | ACP resource 块 `{type:'resource', resource:{uri, mimeType, text}}` | 握手声明 `promptCapabilities.embeddedContext` 的桥 |
-| `text`（其余默认） | `<attached:标签>` 包裹的文本块 | 未声明能力的桥（pi 实测不声明）——universally 兼容 |
+| `embed`（claude、pi 默认） | ACP resource 块 `{type:'resource', resource:{uri, mimeType, text}}` | 握手声明 `agentCapabilities.promptCapabilities.embeddedContext` 的桥——claude-agent-acp 与 pi-acp 都声明 |
+| `text`（兜底） | `<attached:标签>` 包裹的文本块 | 未声明该能力的桥——任何能收文本的 agent 都能用 |
 
 诊断走 quickfix 通用路径（ALE / vim-lsp / CoC 等都会 populate）：条目需有行号，失效条目自动过滤。诊断在 loclist 里的插件首版不支持，需先 `:copen` 转换。单个附件上限 256KB（`g:agent_shell_context_max_bytes`），超限截断并标注原大小。
 
