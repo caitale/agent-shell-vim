@@ -264,6 +264,10 @@ CI：GitHub Actions，Vim 9.1/9.2 矩阵（`.github/workflows/test.yml`）。
 
 **Backlog**（按用户反馈优先）：后台保活多会话（切换不停轮次）、编辑器↔终端互通、popup 预览、图片预览。详见 `research/competitive-analysis/`。
 
+**已知缺陷（待修）**：
+
+- **真实 agent 下，自己发的消息在聊天窗里不回显**。插件只在 agent 推回 `user_message_chunk` 时才显示 `[你] …`，自己从不本地回显；claude-agent-acp 与 pi-acp 都不推这个更新，所以聊天记录里只有 AI 的回答，看不到自己问了什么。不影响功能（消息确实发出、agent 也读到了），只影响翻记录时的可见性。测试一直没发现是因为 mock 会推回。修法：发送时本地回显，并对会推回的桥做去重——去重不能靠文本比对（多行、带附件时不可靠）。用 `t/smoke_real_ctx.vim` 可在真实 agent 上复现。
+
 ## 目录
 
 ```
