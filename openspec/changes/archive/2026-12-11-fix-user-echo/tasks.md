@@ -64,4 +64,4 @@
 - [x] 8.1 README：Roadmap「已知缺陷」移除该项；相关章节补一句「自己发的消息本地回显」
 - [x] 8.2 openspec validate + verify（三维；**重点核对 tasks 7.x 声明的每条断言名都存在于结果文件**——上一个 change 的 verify 曾发现 6 项声明无断言）→ archive → 合并 spec delta（chat-ui ADDED、steering MODIFIED、acp-session MODIFIED）
 - [x] 8.3 真实 agent 确认：`t/smoke_real_ctx.vim` 加一条「每轮都有 `[你]` 行」的断言，在 claude / pi 上各跑一次
-- [ ] 8.4 提交 → push → CI 绿（按 headSha 核对 run，不看「最近一条」）
+- [x] 8.4 提交 → push → CI 绿（按 headSha 核对 run，不看「最近一条」）
