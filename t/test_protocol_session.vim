@@ -156,8 +156,16 @@ sleep 1500m
 let s:buf_lines = getbufline(bufnr('agent-shell-chat'), 1, '$')
 let s:chat_all = join(s:buf_lines, "\n")
 let s:you_lines = filter(copy(s:buf_lines), 'v:val =~# "^\\[你\\]"')
-let s:last_you = len(s:you_lines) > 0 ? s:last_you : ''
-" mock 将整条 prompt 回显为单行（多行 join 后的文本在一行里）
+" 行为变更（fix-user-echo，2026-12-11）：此前断言「[你] line one 与 line three 在
+" 同一行」——那是旧形态，多行消息被挤成一行、换行以字面 \n 留在行内，注释原话
+" 「mock 将整条 prompt 回显为单行」。现在用户消息由客户端本地回显并按行拆分，
+" 三行输入 → 三条带前缀的行，中间的空行保留为「[你] 」。保序由三行的先后体现
+let s:i1 = index(s:buf_lines, '[你] line one')
+let s:i3 = index(s:buf_lines, '[你] line three')
+call s:Check('sendinput_multiline_ordered',
+      \ s:i1 >= 0 && s:i3 == s:i1 + 2
+      \ && s:buf_lines[s:i1 + 1] ==# '[你] ')
+" 没有任何一行同时含两端（旧的单行形态不再出现）
 let s:echo_line = ''
 for l in s:buf_lines
   if l =~# '^\[你\] line one' && l =~# 'line three'
@@ -165,7 +173,7 @@ for l in s:buf_lines
     break
   endif
 endfor
-call s:Check('sendinput_multiline_ordered', s:echo_line !=# '')
+call s:Check('sendinput_multiline_not_single_line', s:echo_line ==# '')
 let s:sep2 = index(getbufline(bufnr('agent-shell-chat'), 1, '$'), '── input ──')
 let s:input_lines = getbufline(bufnr('agent-shell-chat'), s:sep2 + 2, '$')
 call s:Check('sendinput_clears_input', len(s:input_lines) <= 1 && s:input_lines[0] =~# '^\s*$')

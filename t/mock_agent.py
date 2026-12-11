@@ -201,12 +201,18 @@ class Agent:
             b.get("text", "") for b in params.get("prompt", []) if b.get("type") == "text"
         )
         # M4：image block 检测（回显 mime + b64 长度，不解析内容）
+        # 不受 MOCK_NO_USER_ECHO 控制（fix-user-echo design D7）：现有真实样本的
+        # prompt 全是纯 text，真实桥对图片 block 推不推没有证据——不假装模拟真实
         for blk in params.get("prompt", []):
             if isinstance(blk, dict) and blk.get("type") == "image":
                 self.chunk("user_message_chunk", {"type": "text", "text":
                     f"[image: {blk.get('mimeType', '?')} {len(blk.get('data', ''))} chars]"})
         # 1) 回显用户消息
-        self.chunk("user_message_chunk", {"type": "text", "text": text})
+        # MOCK_NO_USER_ECHO=1：模拟真实桥形态——claude-agent-acp 与 pi-acp 在所有
+        # 路径上都不推 user_message_chunk（t/replay/*.jsonl 实测 0 行）。
+        # 未设置时保留推送：它是客户端去重逻辑的测试对象，去掉就测不到双显
+        if not os.environ.get("MOCK_NO_USER_ECHO"):
+            self.chunk("user_message_chunk", {"type": "text", "text": text})
         # 2) 计划
         self.chunk("plan", entries=[
             {"content": "解析请求", "status": "completed"},
@@ -314,7 +320,10 @@ class Agent:
     def drain_server_queue(self):
         q, self.server_queue = self.server_queue, []
         for rid, text in q:
-            self.chunk("user_message_chunk", {"type": "text", "text": text})
+            # 同 run_turn：MOCK_NO_USER_ECHO 下不推（真实 pi 排队场景 0 行——
+            # t/replay/pi-queued.jsonl）
+            if not os.environ.get("MOCK_NO_USER_ECHO"):
+                self.chunk("user_message_chunk", {"type": "text", "text": text})
             self.chunk("agent_message_chunk", {"type": "text", "text": f"收到（排队轮）：「{text}」。"})
             respond(rid, {"stopReason": "end_turn"})
 

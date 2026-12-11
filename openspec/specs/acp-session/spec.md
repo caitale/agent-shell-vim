@@ -44,8 +44,13 @@ session/update 事件的解析以 `params.update.sessionUpdate` 为判别字段�
 
 #### Scenario: 已知类型渲染
 
-- **WHEN** 收到 user_message_chunk / agent_message_chunk / tool_call / plan 类型的 update
+- **WHEN** 收到 agent_message_chunk / tool_call / plan 类型的 update，或收到**未被本地回显覆盖**的 user_message_chunk（当前轮次尚未本地回显，或无轮次进行——如加载会话时的历史回放）
 - **THEN** 各自在聊天 buffer 呈现对应内容
+
+#### Scenario: 已本地回显的轮内推回不重复呈现
+
+- **WHEN** 当前轮次的用户消息已由客户端本地回显，随后收到 agent 推来的 user_message_chunk
+- **THEN** 该 update 被静默跳过（不抛错、不中断），聊天不出现重复的用户消息行
 
 #### Scenario: 未知类型容错
 

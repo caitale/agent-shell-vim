@@ -44,6 +44,15 @@ cat /tmp/as_steer_err_ctx_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/
 # 上下文命令的映射形态（真实按键流：feedkeys，不用 :normal）
 vim -Nu NONE -n -es -S t/test_ctx_mappings.vim -c 'qa!' || true
 cat /tmp/as_ctx_map_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+# 用户消息本地回显（真实桥形态：MOCK_NO_USER_ECHO 模拟 claude/pi 不推 user_message_chunk）
+MOCK_NO_USER_ECHO=1 vim -Nu NONE -n -es -S t/test_user_echo.vim -c 'qa!' || true
+cat /tmp/as_user_echo_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+# 回显去重（默认形态：mock 会推 user_message_chunk——去重逻辑的测试对象）
+vim -Nu NONE -n -es -S t/test_user_echo_dedupe.vim -c 'qa!' || true
+cat /tmp/as_dedupe_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+# 回显与附件的交互：带附件的转向只回显用户文字；回显在 Commit 之前
+vim -Nu NONE -n -es -S t/test_echo_attachments.vim -c 'qa!' || true
+cat /tmp/as_echo_att_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
 # M5 steering：四模式子进程
 for SMODE in preset_none new_turn err queued queued_reject; do
   MOCK_STEER=$SMODE vim -Nu NONE -n -es -S t/test_steer_modes.vim -c 'qa!' || true

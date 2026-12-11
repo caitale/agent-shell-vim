@@ -109,12 +109,34 @@ var tool_blocks: dict<number> = {}
 # toolCallId → {title, status, mark}：摘要行结构化重建的真源（避免正则摘放）
 var tool_meta: dict<dict<any>> = {}
 
+# 用户消息回显的单一写入器（fix-user-echo design D5）——本地回显与 agent 推回
+# 共用，保证两者形态一致。kind: '你' | '你·STEER'
+export def EchoUser(kind: string, text: string)
+  if text ==# ''
+    return  # 显式判空：split("", "\n", true) 得 [''] 不是 []，不判会写出空行
+  endif
+  EndStream()  # 用户消息插在流式输出中间时先收尾，避免被拼进上一段回答
+  did_mark_thought = false
+  # 去末尾换行（不去首尾空格）：输入区文本常以换行结尾，不 trim 会多一条空续行
+  var body = trim(text, "\r\n", 2)
+  # 每行都带前缀（不是只有首行）：聊天 buffer 是按行 append 的扁平文本，
+  # 裸续行无法与上一条消息的续行区分
+  for raw in split(body, "\n", true)
+    var line = substitute(raw, "\r", "", "g")  # 剥 CRLF 的 \r（否则显示成 ^M）
+    LogLines(['[' .. kind .. '] ' .. line])
+  endfor
+enddef
+
 export def Update(upd: any)
   var st = upd->get('sessionUpdate', '')
   if st ==# 'user_message_chunk'
-    EndStream()
-    did_mark_thought = false
-    Log('你', upd->get('content', {})->get('text', ''))
+    # 去重（fix-user-echo design D4）：本轮用户消息已本地回显 → agent 的推回
+    # 是重复，静默跳过。窗口 = busy && 已回显；轮次未进行（如加载会话的历史
+    # 回放）或本轮尚未回显时照常显示。按轮次状态判定，不做文本比对
+    if session.IsTurnEchoed()
+      return
+    endif
+    EchoUser('你', upd->get('content', {})->get('text', ''))
   elseif st ==# 'agent_message_chunk'
     StreamChunk(upd->get('content', {})->get('text', ''))
   elseif st ==# 'plan'

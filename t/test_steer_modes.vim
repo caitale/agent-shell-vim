@@ -135,8 +135,17 @@ elseif s:mode ==# 'queued'
   let s:chat = join(getbufline(bufnr('agent-shell-chat'), 1, '$'), "\n")
   call s:Check('steer_degrade_queued',
         \ s:chat =~# '降级为服务端排队语义' && s:chat =~# '已交由 agent 服务端排队')
-  call s:Check('steer_queued_no_local_echo',
-        \ s:chat !~# '\[你·STEER\] steer-queued-msg')
+  " 行为变更（fix-user-echo，2026-12-11）：此前断言聊天里**不出现**这条回显
+  " （断言名 steer_queued_no_local_echo），依据是「queued 路径由 agent 回推
+  " user_message_chunk，不做本地回显防双显」。该依据被真实流量证伪：
+  " t/replay/pi-queued.jsonl 是 pi 服务端排队的真实录制，0 行 user_message_chunk。
+  " 现在 queued 路径同样本地回显——样式按**来源**定（用户按的是转向键 →
+  " [你·STEER]），由 SteerQueued 把原文与样式交给 FirePrompt 统一回显一次。
+  " 断言「恰一条」而非「至少一条」：这条走的是首探 -32601 降级，原文经
+  " steer_last_text 传到位，且 FirePrompt 只回显一次（双显是 3.7 要防的）
+  let s:sq = filter(copy(getbufline(bufnr('agent-shell-chat'), 1, '$')),
+        \ 'v:val ==# "[你·STEER] steer-queued-msg"')
+  call s:Check('steer_queued_echoes_exactly_once', len(s:sq) == 1)
   " 答第一轮权限 → 第一轮完成 → 排队轮依序执行
   AgentPermAllow
   let s:d = localtime() + 10
@@ -149,6 +158,22 @@ elseif s:mode ==# 'queued'
   let s:chat = join(getbufline(bufnr('agent-shell-chat'), 1, '$'), "\n")
   call s:Check('steer_two_turns_ordered',
         \ s:chat =~# 'Queued message' && s:chat =~# '收到（排队轮）：「steer-queued-msg」')
+  " 已知边界（fix-user-echo design Risks 首条）——**不是回归**，别去「修」：
+  " 服务端排队的消息会显示两次。时间线：SteerQueued→FirePrompt 本地回显
+  " [你·STEER] 并置位 → mock 把消息排进服务端队列（不推）→ 第一轮结束
+  " BusyClear 清位 → mock 执行排队消息、推 user_message_chunk → 位已清 →
+  " 照常显示 [你]。根因是客户端的轮次边界（置位→BusyClear）与 agent 的
+  " 「排队、等前一轮结束再执行」对不上，协议没有字段能区分排队与立即处理。
+  " 不修的理由：「位不随 BusyClear 清、被一次推回用掉才清」会吞掉轮次结束后
+  " 的历史回放，代价更大。可以接受的理由：触发需要桥**同时**「推
+  " user_message_chunk」和「服务端排队」——真实两桥都不推（pi-queued.jsonl
+  " 正是排队场景的样本，0 行），只有 mock 的 MOCK_STEER=queued 会触发。
+  " 这条断言的价值是让边界可见：变 1 说明有人改了清位逻辑（可能吞历史回放），
+  " 变 3 说明有新 bug。
+  let s:lines = getbufline(bufnr('agent-shell-chat'), 1, '$')
+  call s:Check('known_server_queued_msg_shows_twice',
+        \ len(filter(copy(s:lines), 'v:val ==# "[你·STEER] steer-queued-msg"')) == 1
+        \ && len(filter(copy(s:lines), 'v:val ==# "[你] steer-queued-msg"')) == 1)
   " 收尾排队轮权限
   let s:d = localtime() + 5
   while localtime() < s:d

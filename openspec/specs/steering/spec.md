@@ -36,8 +36,8 @@ TBD - created by archiving change add-steering. Update Purpose after archive.
 
 #### Scenario: 转向消息本地回显
 
-- **WHEN** 转向消息经 native 路径（`_session/steering`）发出
-- **THEN** 聊天以可区分样式本地回显内容（`[你·STEER]`——claude 实测不回推 user_message_chunk，客户端自渲染；queued 路径由 agent 回推 user_message_chunk，不做本地回显防双显）
+- **WHEN** 转向消息被成功发出（native 直发，或首探成功，或降级为 queued 后经普通 prompt 发出）
+- **THEN** 聊天以可区分样式本地回显用户原文（`[你·STEER]`），每轮恰一条；只回显用户文字，不显示随行携带的附件正文。回显时机是消息确认发出之后——被拒绝或探测失败时不回显
 
 #### Scenario: 空输入转向拒绝
 

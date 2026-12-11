@@ -56,6 +56,7 @@ Plug 'caitale/agent-shell-vim'
 " 聊天 buffer 尾部是常驻输入区（── input ── 分隔线之下）：
 "   多行编辑后按 <CR> 发送（normal/insert 模式均可）
 "   换行方式：粘贴多行，或 insert 模式 <C-V><CR>
+"   发出的消息立即以 [你] 回显在聊天里（多行按行显示）——不依赖 agent 推回
 " 权限请求到达后按 y（允许）/ n（拒绝）
 :AgentSend hello     " 脚本化发送（不经输入区）
 :AgentCancel         " 取消当前轮次（会话保活；normal 态 <C-c> 同效）
@@ -249,7 +250,7 @@ UI 说明：轮次进行中聊天窗口状态行显示旋转 busy 指示；工�
 ## 测试
 
 ```sh
-./t/run.sh        # headless 全链路（204 断言，零 token）
+./t/run.sh        # headless 全链路（252 断言，零 token）
 
 traffic 回放（M5-b）：`t/replay/` 里的真实流量样本（claude/pi 录制）经 `:AgentReplay <file>` 回放驱动全解析链——mock 夹具验证"契约被正确建模"，回放验证"契约本身没被误读"（两者互补）。录制指南见 `t/replay/README.md`。
 # 真实 agent 冒烟（手动，耗 token）：
@@ -263,10 +264,6 @@ CI：GitHub Actions，Vim 9.1/9.2 矩阵（`.github/workflows/test.yml`）。
 **已交付**：M0 骨架 → M1 聊天 UI 基线 → M2 改动审查（vimdiff）→ M3 会话管理 → M4 生产力（补全/队列/成本/模式/图片）→ M5-a steering 中途转向 + M5-b traffic 回放 → **v0.2.0 真实试用驱动打磨**（流式拼接渲染 / 视图滚动跟随 / vim9 vimrc 兼容 / stderr 分级 / :AgentPick）→ **v0.3.0 轮次取消 + 上下文注入**（对拍 agentic.nvim 补齐的交互缺口：`<C-c>` 取消、文件/选区/诊断一键入上下文、待发附件可视管理）。
 
 **Backlog**（按用户反馈优先）：后台保活多会话（切换不停轮次）、编辑器↔终端互通、popup 预览、图片预览。详见 `research/competitive-analysis/`。
-
-**已知缺陷（待修）**：
-
-- **真实 agent 下，自己发的消息在聊天窗里不回显**。插件只在 agent 推回 `user_message_chunk` 时才显示 `[你] …`，自己从不本地回显；claude-agent-acp 与 pi-acp 都不推这个更新，所以聊天记录里只有 AI 的回答，看不到自己问了什么。不影响功能（消息确实发出、agent 也读到了），只影响翻记录时的可见性。测试一直没发现是因为 mock 会推回。修法：发送时本地回显，并对会推回的桥做去重——去重不能靠文本比对（多行、带附件时不可靠）。用 `t/smoke_real_ctx.vim` 可在真实 agent 上复现。
 
 ## 目录
 

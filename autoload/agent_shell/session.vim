@@ -60,6 +60,13 @@ var cancelling = false       # 取消请求进行中（防重复 + stopReason �
 var cancel_timer = 0
 var pending_ctx: list<dict<any>> = []   # 待发上下文（图片槽 pending_image 保持不动——M4 契约）
 var embed_ctx_capable = false # 握手 agentCapabilities.promptCapabilities.embeddedContext
+# fix-user-echo（design D1/D3/D4）：本轮用户消息已本地回显。
+# 真实 claude/pi 桥不推 user_message_chunk，客户端自己回显；会推回的桥（mock）
+# 在本窗口内不重复显示。置位在三个「确认发出」点，清除在 BusyClear/ResetSessionState
+var echoed_this_turn = false
+# steering 首探在途的用户原文（design D6 的四个读写点）：首探发出时不回显，
+# 成功（HandleSteerResult）或 -32601 降级（SteerQueued）时才用它回显
+var steer_last_text = ''
 
 export def Running(): bool
   return protocol.Running()
@@ -71,6 +78,25 @@ enddef
 
 export def IsBusy(): bool
   return busy
+enddef
+
+# 去重窗口（render.Update 查询）：轮次进行中且本轮用户消息已本地回显——
+# 此时 agent 推回的 user_message_chunk 是重复，跳过。两个条件都要：
+# 只看回显位会吞掉轮次结束后的历史回放；只看 busy 会吞掉本轮尚未回显的合法推送
+export def IsTurnEchoed(): bool
+  return busy && echoed_this_turn
+enddef
+
+# 只读查询回显位本身（不带 busy）。「Stop 清了位」只能用它断言——IsTurnEchoed()
+# 在 Stop 后因 busy 为假恒返回 false，测不到位有没有被清（复审 W2）
+export def TurnEchoPending(): bool
+  return echoed_this_turn
+enddef
+
+# 只读查询挂起的权限请求 id（0 = 无）。测试等「权限请求已到达」用——
+# 发完立刻 AgentPermReject 会在 id 仍为 0 时执行，答复被丢弃、轮次永远挂着
+export def PendingPerm(): number
+  return perm_id_pending
 enddef
 
 export def Title(): string
@@ -257,6 +283,8 @@ export def Stop()
   perm_id_pending = 0
   pending_load = {}
   loading_entry = {}
+  # 回显位在 ResetSessionState 里清（fix-user-echo design D3）——它必须在下面的
+  # busy 分支**之前**执行：本函数不经 BusyClear，回显位全靠这一句清
   ResetSessionState()
   # M3（W5）：清列表数据，防 A 家 sessionId 塞给 B 家
   sessions.ClearListEntries()
@@ -412,29 +440,45 @@ export def SendPromptText(text: string)
   endif
   if busy
     # 提交成功才清槽（design D5）：入队的 blocks 快照已含附件——出队不重复携带；
-    # 队列满被拒 = 未提交，附件保留
-    if Enqueue(blocks)
+    # 队列满被拒 = 未提交，附件保留。
+    # 入队不回显（fix-user-echo design D2）：消息还没发出，此刻显示会让聊天
+    # 记录出现一条 agent 尚未收到的消息；出队时由 FirePrompt 回显
+    if Enqueue(blocks, text)
       CommitAttachments()
     endif
     return
   endif
-  FirePrompt(blocks)
+  FirePrompt(blocks, text)
 enddef
 
-def FirePrompt(blocks: list<dict<any>>)
+# 置位点之一（fix-user-echo design D2）：普通发送 / 队列出队 / steer queued 降级
+# 的共同出口。echo_kind 由调用方按**来源**传——降级的转向走的是普通 prompt 通道，
+# 但用户按的是转向键，显示成 [你·STEER]
+def FirePrompt(blocks: list<dict<any>>, echo_text: string = '', echo_kind: string = '你')
   ClearCancelling()  # 新轮次起点防御（design D1）
   busy = true
   render.NotifyBusyChanged()
-  SendRaw({
-    jsonrpc: '2.0', id: protocol.NextId(), method: 'session/prompt',
-    params: {sessionId: session_id, prompt: blocks},
-  })
+  if !SendRaw({
+      jsonrpc: '2.0', id: protocol.NextId(), method: 'session/prompt',
+      params: {sessionId: session_id, prompt: blocks},
+    })
+    # 发送失败：SendRaw 内已 [ERR] + BusyClear。不回显、不置位、不 Commit——
+    # 附件留在待发区（符合「未成功提交不清空」），连上后可直接重发
+    return
+  endif
+  # 回显必须在 CommitAttachments 之前（design D2/W7）：Commit 会触发
+  # ContextChanged 原地删插 [CTX] 块并调 input_lnum，实测「回显 → Commit」锚点正确
+  render.EchoUser(echo_kind, echo_text)
+  # 仅附件无文字 → 不置位（design D6b）：没有可去重的本地回显，
+  # agent 推回的图片占位等说明照常显示
+  echoed_this_turn = echo_text !=# ''
   CommitAttachments()  # 唯一 Commit 点：普通发送 / 队列出队 / steer queued 降级共同出口
 enddef
 
 # M4 队列（design D2：B1/W2/W7）
 # 返回是否成功入队（add-context-and-cancel：满队被拒时调用方不清附件槽）
-def Enqueue(blocks: list<dict<any>>): bool
+# 条目带 text（用户原文）：出队时由 FirePrompt 回显（入队时不回显）
+def Enqueue(blocks: list<dict<any>>, text: string = ''): bool
   var max = exists('g:agent_shell_queue_max') ? g:agent_shell_queue_max : 5
   if len(queue) >= max
     render.Log('QUEUE', $'队列已满（上限 {max}），本条被拒——请先 :AgentQueueClear')
@@ -443,7 +487,7 @@ def Enqueue(blocks: list<dict<any>>): bool
     endif
     return false
   endif
-  add(queue, {blocks: copy(blocks), sid: session_id})
+  add(queue, {blocks: copy(blocks), sid: session_id, text: text})
   var n_att = len(pending_ctx) + (empty(pending_image) ? 0 : 1)
   var att_note = n_att > 0 ? $'（含附件 {n_att} 项）' : ''
   render.Log('QUEUE', $'排队中（待发 {len(queue)} 条）{att_note}——轮次结束自动发送')
@@ -482,7 +526,9 @@ def DequeueFire(_: number)
   endif
   var item = remove(queue, 0)
   render.Log('QUEUE', $'出队发送（剩余 {len(queue)}）')
-  FirePrompt(item['blocks'])
+  # 出队才回显（fix-user-echo design D2）：与实际发送顺序一致——
+  # 聊天里是「排队中 →（前一轮结束）→ [你] 消息 → 回答」
+  FirePrompt(item['blocks'], item->get('text', ''))
 enddef
 
 export def PermAnswer(optionId: string)
@@ -791,6 +837,9 @@ def BusyClear()
   endif
   render.EndStream()  # 轮次结束收尾流式块（防跨轮次悬挂拼接）
   ClearCancelling()  # 轮次出口必经点——取消状态在此收口清理（design D1）
+  # 清回显位（fix-user-echo design D3）：不清的话下一轮 agent 推回的用户消息
+  # 会被误吞。真实桥不推所以察觉不到，会推的桥（mock）下一轮就丢回显
+  echoed_this_turn = false
   ScheduleDequeue()  # M4：轮次结束→队列依序接力
 enddef
 
@@ -798,6 +847,12 @@ enddef
 def ResetSessionState()
   render.EndStream()  # 会话切换收尾流式块（防跨会话悬挂拼接）
   ClearCancelling()  # 会话切换也清取消状态（防御）
+  # 清回显位（fix-user-echo design D3）——两个理由：
+  # ① 会话切换不经过 BusyClear，新会话的历史回放不该被上一个会话的回显位吞掉
+  # ② **Stop() 路径靠这里清位**：Stop 不经 BusyClear，且它在置 busy=false 之前
+  #    先调本函数——这个先后顺序是设计依赖，不要把 ResetSessionState 挪到 busy
+  #    分支之后（否则残留位会在 Stop 后存活，下次 busy 变真时吞掉那一轮的推回）
+  echoed_this_turn = false
   if dequeue_timer != 0
     timer_stop(dequeue_timer)
     dequeue_timer = 0
@@ -865,52 +920,48 @@ export def SteerText(text: string)
     return
   endif
   if steer_mode ==# 'native'
-    FireSteer(blocks)
+    FireSteer(blocks, text)
     return
   endif
   if steer_mode ==# 'queued'
-    SteerQueued(blocks)
+    SteerQueued(blocks, text)
     return
   endif
   # unknown：首探（idle 也探——B1' 裁决）——回显与 Commit 都延迟到结果确认
-  # （发出时不 Commit：探测失败附件不能凭空丢——复审 FAIL 项）
+  # （发出时不 Commit：探测失败附件不能凭空丢——复审 FAIL 项；
+  #   发出时也不回显：探测失败则消息没发出去——fix-user-echo design D2）
   steer_last_blocks = copy(blocks)
+  steer_last_text = text  # 成功 / 降级时才用它回显（design D6 读写点 ①）
   id_steer = protocol.NextId()
   SendRaw({
     jsonrpc: '2.0', id: id_steer, method: '_session/steering',
     params: {sessionId: session_id, prompt: blocks},
   })
-enddef
-
-def EchoSteerText(blocks: list<dict<any>>)
-  var t = ''
-  for b in blocks
-    if b->get('type', '') ==# 'text'
-      t = b['text']
-      break
-    endif
-  endfor
-  if t !=# ''
-    render.Log('你·STEER', t)
-  endif
 enddef
 
 var steer_last_blocks: list<dict<any>> = []  # 首探降级重发用
 
-def FireSteer(blocks: list<dict<any>>)
+# 置位点之一（fix-user-echo design D2）：native 直发
+def FireSteer(blocks: list<dict<any>>, text: string)
   id_steer = protocol.NextId()
-  SendRaw({
-    jsonrpc: '2.0', id: id_steer, method: '_session/steering',
-    params: {sessionId: session_id, prompt: blocks},
-  })
+  if !SendRaw({
+      jsonrpc: '2.0', id: id_steer, method: '_session/steering',
+      params: {sessionId: session_id, prompt: blocks},
+    })
+    return  # 发送失败：不 Commit、不回显、不置位（附件留在待发区）
+  endif
+  # 回显用户原文而非 blocks（design D6）：text 模式下附件正文会拼进 text block，
+  # 从 blocks 取会把几十 KB 的附件当成用户消息显示出来
+  render.EchoUser('你·STEER', text)
+  echoed_this_turn = text !=# ''
   CommitAttachments()  # native 直发——确认提交点（design D4）
-  # B2：本地回显仅 native（W-1：queued 由 agent 回推防双显）
-  EchoSteerText(blocks)
 enddef
 
 var steer_queued_ctx = false  # W6：当前 prompt 错误是否源于 steer 降级
 
-def SteerQueued(blocks: list<dict<any>>)
+# 自身不回显、不 Commit（fix-user-echo design D2 复审：双显风险）——
+# 原文与样式交给 FirePrompt，由它统一回显一次
+def SteerQueued(blocks: list<dict<any>>, text: string)
   steer_queued_ctx = true
   # W-2：客户端队列非空时交错警告
   if busy && !empty(queue)
@@ -921,8 +972,9 @@ def SteerQueued(blocks: list<dict<any>>)
   else
     render.Log('STEER', '排队语义：空闲态按普通消息发送')
   endif
-  # 自身不 Commit——FirePrompt 是唯一 Commit 点（防双清，复审）
-  FirePrompt(blocks)
+  # 样式按**来源**定（用户按的是转向键）而非按通道定——FirePrompt 不知道自己
+  # 源自转向，所以由这里传。既有 steer_queued_ctx 是给错误呈现用的，不兼作样式
+  FirePrompt(blocks, text, '你·STEER')
 enddef
 
 def HandleSteerResult(result: any)
@@ -932,10 +984,12 @@ def HandleSteerResult(result: any)
   steer_mode = 'native'
   steer_probe_fails = 0
   if was_probe && !empty(steer_last_blocks)
-    # 首探成功：此刻才回显（native 确认）
-    EchoSteerText(steer_last_blocks)
+    # 首探成功 = 确认发出：此刻才回显（design D6 读写点 ②）
+    render.EchoUser('你·STEER', steer_last_text)
+    echoed_this_turn = steer_last_text !=# ''
   endif
   steer_last_blocks = []
+  steer_last_text = ''
   # 首探成功 = 确认提交——此刻才 Commit（design D4 复审修正）。
   # 只在 was_probe 时 Commit：native 态的 FireSteer 已 Commit（槽已空，再 Commit
   # 是空操作）——但若首探期间用户又注入了新附件，无条件 Commit 会误清它们
@@ -962,18 +1016,22 @@ def HandleSteerError(err: dict<any>)
     render.Log('STEER', 'agent 不支持 steering 方法——降级为服务端排队语义')
     if !empty(steer_last_blocks)
       var blocks = steer_last_blocks
+      var text = steer_last_text  # design D6 读写点 ③：降级路径的原文从这里取
       steer_last_blocks = []
-      SteerQueued(blocks)
+      steer_last_text = ''
+      SteerQueued(blocks, text)
     endif
     return
   endif
-  # 其他错误：清快照、槽不动——附件保留（spec「未成功提交不清空」，复审 FAIL 项）
+  # 其他错误：清快照与原文、槽不动——附件保留（spec「未成功提交不清空」）。
+  # 消息没发出，不回显（design D6 读写点 ④）
   if !empty(steer_last_blocks)
     steer_last_blocks = []
     if !empty(pending_ctx) || !empty(pending_image)
       render.Log('STEER', '附件已保留在待发区')
     endif
   endif
+  steer_last_text = ''
   # 取消期间到达的 steer 错误不计入探测收敛（design D3：轮次被取消导致的
   # 错误不是能力信号，防 steering 假降级）
   if cancelling
@@ -1100,11 +1158,15 @@ export def AttachImage(path: string)
   render.Log('IMG', $'附件已挂载：{full}（{size} bytes → {len(b64)} chars）——下次发送携带')
 enddef
 
-def SendRaw(msg: dict<any>)
+# 返回发送结果（fix-user-echo 评审 B1）：FirePrompt 据此决定是否回显——
+# 发送失败时不能留下一条「没发出去却显示了」的 [你]。失败路径的既有行为不变
+def SendRaw(msg: dict<any>): bool
   # 落盘已收口到 protocol.Send（add-context-and-cancel：cancel 走 Send 直发通道，
   # 落盘点必须唯一——否则排障时 cancel 流量缺失）
   if !protocol.Send(msg)
     render.Log('ERR', '发送失败：agent 未运行')
     BusyClear()
+    return false
   endif
+  return true
 enddef

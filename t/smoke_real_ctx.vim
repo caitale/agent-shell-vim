@@ -42,6 +42,12 @@ function! s:Turns() abort
   return len(split(s:Chat(), 'stopReason=')) - 1
 endfunction
 
+" 聊天里以 [你] 开头且含 needle 的行数（fix-user-echo：每轮恰一条）
+function! s:CountYou(needle) abort
+  let l:lines = getbufline(bufnr('agent-shell-chat'), 1, '$')
+  return len(filter(copy(l:lines), 'v:val =~# "^\\[你\\].*" . escape(a:needle, "[]")'))
+endfunction
+
 " 聊天窗总字符数——用来判断「agent 真的在产出」。
 " 不能只数 [AI] 行：流式回复的续行不带前缀（首行是「[AI] ## 标题」，后面
 " 几千字的正文都是裸行），只数带前缀的行会严重低估（实测量到 22 字符）
@@ -125,17 +131,22 @@ call agent_shell#session#AddContext(s:item)
 call s:Check('ctx_added', len(agent_shell#session#PendingContext()) == 1)
 
 AgentSend The attached file contains a line starting with CANARY=. Reply with only the exact value after CANARY=, nothing else.
+" fix-user-echo：真实桥不推 user_message_chunk，[你] 必须由客户端本地回显。
+" 发完立刻可见——不等轮次结束。计数断言（恰一条），不用 =~#
+call s:Check('echo_t1_immediate', s:CountYou('CANARY=') == 1)
 let s:ok = s:WaitTurn(1, 150)
 let s:chat1 = s:Chat()
 call s:Check('ctx_turn_finished', s:ok)
 call s:Check('ctx_agent_read_content', s:chat1 =~# '\[AI\].*' .. s:canary)
 call s:Check('ctx_cleared_after_send', len(agent_shell#session#PendingContext()) == 0)
 call s:Check('ctx_turn_no_error', s:chat1 !~# '\[ERR\]')
+call s:Check('echo_t1_exactly_once', s:CountYou('CANARY=') == 1)
 
 " ---- 3. 轮次取消 ----
 " 发一个足够长的任务；等**这一轮**真的开始产出（聊天窗字符量明显增长）再取消
 let s:base = s:ChatLen()
 AgentSend Write a very long, detailed 1500-word story about a lighthouse keeper. Do not use any tools, just write.
+call s:Check('echo_t2_immediate', s:CountYou('lighthouse keeper') == 1)
 " 等这一轮真的开始产出。记录性断言：模型可能长时间处于思考阶段不产出正文
 " （claude 实测有一次 120s 内零输出）——这反映模型快慢而非插件对错，不计入
 " 失败数；但它决定「打断进行中的输出」这一项本次有没有被覆盖到，必须记下来
@@ -159,6 +170,7 @@ endif
 
 " ---- 4. 取消后继续对话（第 3 轮）----
 AgentSend Reply with exactly the word: pong
+call s:Check('echo_t3_immediate', s:CountYou('Reply with exactly the word: pong') == 1)
 let s:ok = s:WaitTurn(3, 150)
 let s:chat3 = s:Chat()
 call s:Check('after_cancel_turn_finished', s:ok)
@@ -169,6 +181,20 @@ call s:Check('after_cancel_clean_end', len(s:stops) == 3 && s:stops[2] =~# '轮�
 " pong 必须出现在第 2 轮收尾行之后（第 3 轮的回复里）
 let s:tail = strpart(s:chat3, strridx(s:chat3, 'stopReason=cancelled'))
 call s:Check('after_cancel_pong', s:tail =~# '\[AI\].*pong')
+
+" ---- fix-user-echo 总断言：三轮各恰一条 [你]，顺序与发送顺序一致 ----
+" 真实 claude / pi 不推 user_message_chunk——这三条全靠客户端本地回显。
+" 修复前这里会是 0 条（聊天里只有 AI 的回答，看不到自己发了什么）
+let s:ylines = filter(copy(getbufline(bufnr('agent-shell-chat'), 1, '$')), 'v:val =~# "^\\[你\\]"')
+call s:Check('echo_three_turns_each_once',
+      \ s:CountYou('CANARY=') == 1
+      \ && s:CountYou('lighthouse keeper') == 1
+      \ && s:CountYou('Reply with exactly the word: pong') == 1)
+call s:Check('echo_no_extra_you_lines', len(s:ylines) == 3)
+call s:Check('echo_order_matches_send_order',
+      \ stridx(s:ylines[0], 'CANARY=') >= 0
+      \ && stridx(s:ylines[1], 'lighthouse keeper') >= 0
+      \ && stridx(s:ylines[2], 'Reply with exactly') >= 0)
 
 call writefile(split(s:chat3, "\n"), '/tmp/agent_shell_smoke_ctx_chat.txt')
 AgentStop

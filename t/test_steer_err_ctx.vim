@@ -49,6 +49,10 @@ call s:Check('steer_err_keeps_ctx', len(agent_shell#session#PendingContext()) ==
 call s:Check('steer_err_keeps_hint', s:Chat() =~# '附件已保留在待发区')
 " 待发区仍在渲染
 call s:Check('steer_err_ctx_block', s:Chat() =~# '\[CTX\]   1\. steererr\.txt')
+" 消息没发出 → 不回显（fix-user-echo design D6 读写点 ④）：首探其他错误时
+" steer_last_text 被清空，聊天里不该出现这条的 [你·STEER]
+call s:Check('steer_err_no_echo',
+      \ len(filter(copy(getbufline(bufnr('agent-shell-chat'), 1, '$')), 'v:val =~# "^\[你·STEER\] steer-err-probe"')) == 0)
 " 保留的附件之后能正常随普通 prompt 发出
 call agent_shell#session#ClearContext()
 
