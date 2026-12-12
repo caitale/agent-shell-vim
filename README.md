@@ -261,7 +261,7 @@ CI：GitHub Actions，Vim 9.1/9.2 矩阵（`.github/workflows/test.yml`）。
 
 ## Roadmap
 
-**已交付**：M0 骨架 → M1 聊天 UI 基线 → M2 改动审查（vimdiff）→ M3 会话管理 → M4 生产力（补全/队列/成本/模式/图片）→ M5-a steering 中途转向 + M5-b traffic 回放 → **v0.2.0 真实试用驱动打磨**（流式拼接渲染 / 视图滚动跟随 / vim9 vimrc 兼容 / stderr 分级 / :AgentPick）→ **v0.3.0 轮次取消 + 上下文注入**（对拍 agentic.nvim 补齐的交互缺口：`<C-c>` 取消、文件/选区/诊断一键入上下文、待发附件可视管理）。
+**已交付**：M0 骨架 → M1 聊天 UI 基线 → M2 改动审查（vimdiff）→ M3 会话管理 → M4 生产力（补全/队列/成本/模式/图片）→ M5-a steering 中途转向 + M5-b traffic 回放 → **v0.2.0 真实试用驱动打磨**（流式拼接渲染 / 视图滚动跟随 / vim9 vimrc 兼容 / stderr 分级 / :AgentPick）→ **v0.3.0 轮次取消 + 上下文注入**（对拍 agentic.nvim 补齐的交互缺口：`<C-c>` 取消、文件/选区/诊断一键入上下文、待发附件可视管理）→ **v0.3.1 用户消息本地回显**（修复真实 agent 下自己发的消息不显示）。
 
 **Backlog**（按用户反馈优先）：后台保活多会话（切换不停轮次）、编辑器↔终端互通、popup 预览、图片预览。详见 `research/competitive-analysis/`。
 
