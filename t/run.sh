@@ -53,6 +53,29 @@ cat /tmp/as_dedupe_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
 # 回显与附件的交互：带附件的转向只回显用户文字；回显在 Commit 之前
 vim -Nu NONE -n -es -S t/test_echo_attachments.vim -c 'qa!' || true
 cat /tmp/as_echo_att_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+# 流式续行的行号记账（fix-session-switch ④：含 ≥2 个换行的 chunk 不再把续行掉进输入区）
+vim -Nu NONE -n -es -S t/test_stream_newlines.vim -c 'qa!' || true
+cat /tmp/as_stream_nl_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+# 切换会话：id 回退请求 + 回放抑制（fix-session-switch ①③）——按 case 分子进程，
+# MOCK_LOAD_* 在子进程启动时读取。格式 "case|ENV=.. ENV=.."。
+# autoload 那条**不要**设 MOCK_LOAD_TIMEOUT：它要 load 正常响应才能钉住
+# 「握手会话的 commands_update 提前关窗 → 回放泄漏」（突变验证实证）
+for SW in \
+  "pi_full|MOCK_LOAD_SHAPE=pi MOCK_LOAD_REPLAY=full" \
+  "claude|" \
+  "forked|MOCK_LOAD_SHAPE=forked" \
+  "timeout|MOCK_LOAD_TIMEOUT=1" \
+  "load_fail|MOCK_LOAD_TIMEOUT=1" \
+  "new_closes|MOCK_LOAD_TIMEOUT=1" \
+  "autoload|MOCK_LOAD_SHAPE=pi MOCK_LOAD_REPLAY=full" \
+  "steer_probe|MOCK_LOAD_TIMEOUT=1" \
+  "steer_native|MOCK_LOAD_TIMEOUT=1"
+do
+  CASE_NAME="${SW%%|*}"
+  CASE_ENV="${SW#*|}"
+  env $CASE_ENV MOCK_LOAD_CASE="$CASE_NAME" vim -Nu NONE -n -es -S t/test_session_switch.vim -c 'qa!' || true
+  cat /tmp/as_session_switch_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+done
 # M5 steering：四模式子进程
 for SMODE in preset_none new_turn err queued queued_reject; do
   MOCK_STEER=$SMODE vim -Nu NONE -n -es -S t/test_steer_modes.vim -c 'qa!' || true

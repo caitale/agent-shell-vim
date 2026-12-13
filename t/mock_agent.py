@@ -357,13 +357,37 @@ class Agent:
         }
 
     def handle_load(self, rid, params):
+        # fix-session-switch D6：时序对齐真实桥——agent 处理 load 时**先推历史、再回响应**
+        # （claude×2 / pi×2 真机实证，回放全部在响应之前结束）。
+        # 此前这里是「先 respond 后推一条」，与真实桥相反。
+        #
+        # 环境变量（子进程启动时读取）：
+        #   MOCK_LOAD_SHAPE=pi      响应不带 sessionId（pi-acp 的真实形状）
+        #   MOCK_LOAD_REPLAY=full   回放 3 轮历史，agent 消息含 ≥2 个换行（覆盖 ④）
+        #   MOCK_LOAD_TIMEOUT=1     既不回放也不响应（测回放抑制的定时器兜底）
         sid = params.get("sessionId", "")
-        if sid == "sess_mock_known":
-            self.sid = sid  # N8：夹具 wire 保真（后续 chunk 携带新 sid）
-            respond(rid, {"sessionId": sid, "modes": {}})
-            self.chunk("agent_message_chunk", {"type": "text", "text": "已恢复 mock 会话"})
-        else:
+        if sid != "sess_mock_known":
             respond(rid, error={"code": -32602, "message": f"session not found: {sid}"})
+            return
+        if os.environ.get("MOCK_LOAD_TIMEOUT") == "1":
+            return  # 请求「丢失」——客户端只能靠定时器兜底
+        self.sid = sid  # N8：夹具 wire 保真（后续 chunk 携带新 sid）
+        if os.environ.get("MOCK_LOAD_REPLAY") == "full":
+            for n in (1, 2, 3):
+                self.chunk("user_message_chunk", {"type": "text", "text": f"HIST-REPLAY-{n}"})
+                self.chunk("agent_message_chunk", {"type": "text",
+                    "text": f"HIST-REPLAY-AI-{n} line1\nline2 of {n}\nline3 of {n}"})
+        else:
+            self.chunk("agent_message_chunk", {"type": "text", "text": "已恢复 mock 会话"})
+        if os.environ.get("MOCK_LOAD_SHAPE") == "pi":
+            respond(rid, {"modes": {}, "configOptions": []})
+        elif os.environ.get("MOCK_LOAD_SHAPE") == "forked":
+            # 响应带一个与请求**不同**的 sessionId（fork 语义）——用来钉住
+            # 「响应优先」：客户端必须用响应里的，不能回退到请求里的
+            self.sid = "sess_mock_forked"
+            respond(rid, {"sessionId": self.sid, "modes": {}})
+        else:
+            respond(rid, {"sessionId": sid, "modes": {}})
 
     # ---- edit 六事件流（wire 契约对齐 claude-agent-acp 实测，design「wire 契约」） ----
     def edit_flow(self):

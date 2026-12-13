@@ -67,6 +67,10 @@ var echoed_this_turn = false
 # steering 首探在途的用户原文（design D6 的四个读写点）：首探发出时不回显，
 # 成功（HandleSteerResult）或 -32601 降级（SteerQueued）时才用它回显
 var steer_last_text = ''
+# 回放抑制（fix-session-switch）：session/load 请求已发出、响应尚未到达——
+# 期间到达的内容类 update 是 agent 重推的历史，不渲染
+var suppressing_replay = false
+var replay_timer = 0
 
 export def Running(): bool
   return protocol.Running()
@@ -283,6 +287,9 @@ export def Stop()
   perm_id_pending = 0
   pending_load = {}
   loading_entry = {}
+  # 停 agent：关回放抑制窗并停表，不留悬挂定时器（fix-session-switch D3 第 5 项）。
+  # 与下面 ResetSessionState 的先后无关（操作的状态正交）
+  EndReplaySuppression()
   # 回显位在 ResetSessionState 里清（fix-user-echo design D3）——它必须在下面的
   # busy 分支**之前**执行：本函数不经 BusyClear，回显位全靠这一句清
   ResetSessionState()
@@ -384,6 +391,49 @@ def ClearCancelling()
   endif
 enddef
 
+# ---------- 回放抑制（fix-session-switch design D2 / D3） ----------
+# 两桥在处理 session/load 时都会把整段历史重推一遍（协议明示为合法用途）。
+# 客户端已有的记录即为准，这段回放不渲染。窗口 = 「load 请求发出」到「load 响应
+# 到达」——四次真机实证回放全部在响应之前结束。关窗点见 EndReplaySuppression 的
+# 各调用处（design D3 全集），本函数幂等。
+
+# 加载期间到达的「内容类」update——窗口内只可能是回放（busy 守卫保证 load 时
+# 无轮次进行）。前两种是真机实际见到的；后四种是按同一依据推断的（评审 W1）：
+# 真实会话历史若含工具调用，回放时不抑制会让 diff.OnToolEvent 把历史编辑重新入队
+def IsReplayKind(st: string): bool
+  return st ==# 'user_message_chunk'
+      \ || st ==# 'agent_message_chunk'
+      \ || st ==# 'agent_thought_chunk'
+      \ || st ==# 'tool_call'
+      \ || st ==# 'tool_call_update'
+      \ || st ==# 'plan'
+enddef
+
+def EndReplaySuppression()
+  suppressing_replay = false
+  if replay_timer != 0
+    timer_stop(replay_timer)
+    replay_timer = 0
+  endif
+enddef
+
+# 兜底：load 的响应迟迟不来（agent 挂了、请求丢失）。被别的关窗点抢先关掉时静默退出；
+# Stop() 之后触发也安全（只读写 script-local 变量）
+def ReplayTimeout(_: number)
+  replay_timer = 0
+  if !suppressing_replay
+    return
+  endif
+  EndReplaySuppression()
+  # 中性文案（复审 CONCERN）：load 成功但慢于超时值时，用户会先看到这条、再看到
+  # 「已恢复会话」——写成报错会让人以为加载失败
+  render.Log('SESS', '会话加载响应较慢，已结束回放抑制')
+enddef
+
+export def IsSuppressingReplay(): bool
+  return suppressing_replay
+enddef
+
 # 单一组包入口（add-context-and-cancel design D4，评审 B1）：只读槽组包，不清槽
 # text? + 挂起图片 + 待发上下文（embed→resource 块 / text→<attached:label> 包裹）
 def BuildBlocks(text: string): list<dict<any>>
@@ -466,6 +516,9 @@ def FirePrompt(blocks: list<dict<any>>, echo_text: string = '', echo_kind: strin
     # 附件留在待发区（符合「未成功提交不清空」），连上后可直接重发
     return
   endif
+  # 用户已在新会话里说话——回放必然结束，提前关窗（fix-session-switch design D3 第 3 项）。
+  # 放在确认发出之后：没发出去就不改状态
+  EndReplaySuppression()
   # 回显必须在 CommitAttachments 之前（design D2/W7）：Commit 会触发
   # ContextChanged 原地删插 [CTX] 块并调 input_lnum，实测「回显 → Commit」锚点正确
   render.EchoUser(echo_kind, echo_text)
@@ -573,10 +626,20 @@ export def LoadEntry(entry: dict<any>, from_registry: bool)
   loading_entry = copy(entry)  # verify C-1：load 目标跟踪（响应时取 title/cwd/RemoveEntry）
   var cwd = entry->get('cwd', '') !=# '' ? entry['cwd'] : getcwd()
   id_load = protocol.NextId()
-  SendRaw({
-    jsonrpc: '2.0', id: id_load, method: 'session/load',
-    params: {sessionId: sid, cwd: cwd, mcpServers: []},
-  })
+  # 先关上一次的窗（停旧定时器——连续两次 load 时不先关会泄漏它）
+  EndReplaySuppression()
+  if !SendRaw({
+      jsonrpc: '2.0', id: id_load, method: 'session/load',
+      params: {sessionId: sid, cwd: cwd, mcpServers: []},
+    })
+    return  # 没发出去：不开窗（复审建议——ch_sendraw 抛异常时也不遗留挂窗）
+  endif
+  # 开窗（fix-session-switch design D2）：回放从现在开始，到 load 响应到达为止。
+  # 超时每次开窗时读取（不做模块级缓存——测试要能调小）；vim9 下直接读未定义的
+  # g: 报 E121，所以 exists() 判默认
+  suppressing_replay = true
+  var timeout = exists('g:agent_shell_replay_timeout') ? g:agent_shell_replay_timeout : 3000
+  replay_timer = timer_start(timeout, (t: number) => ReplayTimeout(t))
 enddef
 
 export def RequestNew()
@@ -622,6 +685,14 @@ enddef
 def HandleUpdate(params: any)
   var upd = params->get('update', {})
   var st = upd->get('sessionUpdate', '')
+  # 回放抑制（fix-session-switch design D2）：session/load 请求已发出、响应尚未到达
+  # 期间，内容类 update 是 agent 重推的历史——不渲染、不进 diff 队列。
+  # EndStream 不能省：回放若夹在流式块中间到达（旧轮次的尾巴），不收尾会让块悬挂。
+  # usage / session_info / available_commands_update 不在名单里，照常走下面的分支
+  if suppressing_replay && IsReplayKind(st)
+    render.EndStream()
+    return
+  endif
   render.Update(upd)
   if st ==# 'tool_call' || st ==# 'tool_call_update'
     diff.OnToolEvent(upd)
@@ -682,6 +753,9 @@ def HandleResponse(msg: dict<any>)
       render.Log('ERR', $'session/list 失败：{err->get("message", "")}')
     elseif id == id_load
       render.Log('ERR', $'session/load 失败（{err->get("code", "?")}）：{err->get("message", "")}')
+      # load 失败也要关回放抑制窗（fix-session-switch design D3 第 2 项）：
+      # agent 不会为失败的 load 推任何后续消息，不关窗口和定时器就悬挂到超时
+      EndReplaySuppression()
       # verify C-1 修正：原 `!empty(pending_load) == false` 为反转条件（偶然正确）——
       # 登记表路径失败 → 清除条目（spec：失效条目降级）
       if load_from_registry && !empty(loading_entry)
@@ -736,6 +810,10 @@ def HandleResponse(msg: dict<any>)
     render.Log('ACP', $'session 建立成功：{session_id}')
     ParseModes(result)
     ResetSessionState()  # M4：新会话边界（W1：usage 重置；空队列清理无害）
+    # 换到新会话：关掉上一个会话可能残留的回放抑制窗（fix-session-switch design D3
+    # 第 4 项）。必须在下面的自动 load 之前——先关旧的，LoadEntry 再开新窗。
+    # 握手会话的 available_commands_update 会在开窗之后到达，但它不是关窗信号，照常渲染
+    EndReplaySuppression()
     sessions.Register(current_preset, session_id, session_title, getcwd())
     # 自动启动链：握手完成 → 触发挂起的 load（design D4 三段链第三段）
     if !empty(pending_load)
@@ -773,6 +851,7 @@ def HandleResponse(msg: dict<any>)
     session_title = ''
     ParseModes(result)
     ResetSessionState()
+    EndReplaySuppression()  # 换到全新会话：关回放抑制窗（fix-session-switch D3 第 4 项）
     render.Log('SESS', $'── 新会话 ── {session_id}')
     sessions.Register(current_preset, session_id, session_title, getcwd())
     return
@@ -810,11 +889,28 @@ def HandleListResult(result: any)
 enddef
 
 def HandleLoadResult(result: any)
+  # 回放抑制的主关窗点（fix-session-switch design D3 第 1 项）：load 的响应到了，
+  # 回放必然结束（四次真机实证：回放全部在响应之前）。先关窗再做事——
+  # 万一后面早退，窗口也不能留着
+  EndReplaySuppression()
   var r = type(result) == v:t_dict ? result : {}
   var new_sid = r->get('sessionId', '')
+  # 类型检查不能省（评审 W2 实测）：{sessionId: v:null} 时 ->get() 返回 v:null，
+  # 下面 ==# '' 为假却不是字符串，赋给 string 变量报 E1012
+  if type(new_sid) != v:t_string
+    new_sid = ''
+  endif
   if new_sid ==# ''
-    # 降级（design Risks）：pi 桥响应形状未实证——警告但上下文已恢复
-    render.Log('SESS', '警告：load 响应缺 sessionId（会话上下文已恢复，id 显示沿用旧值）')
+    # ① 回退到请求里的 sessionId（fix-session-switch design D1）：pi-acp 的 load
+    # 响应不带 sessionId。客户端自己发的请求，知道要加载谁；agent 接受了（没回
+    # error），加载的就是这个会话。此前这里是「警告 + return」——id 不更新，之后
+    # 所有 prompt 都还带着旧会话的 id 发出去，pi 上的切换从来没有真正生效过
+    new_sid = loading_entry->get('sessionId', '')
+  endif
+  if type(new_sid) != v:t_string || new_sid ==# ''
+    render.Log('ERR', '无法确定加载的会话（响应与条目都缺 sessionId）——会话保持不变')
+    loading_entry = {}
+    load_from_registry = false
     return
   endif
   session_id = new_sid
@@ -950,6 +1046,8 @@ def FireSteer(blocks: list<dict<any>>, text: string)
     })
     return  # 发送失败：不 Commit、不回显、不置位（附件留在待发区）
   endif
+  # 空闲态转向不经过 FirePrompt——这里也要关回放抑制窗（评审 W4）
+  EndReplaySuppression()
   # 回显用户原文而非 blocks（design D6）：text 模式下附件正文会拼进 text block，
   # 从 blocks 取会把几十 KB 的附件当成用户消息显示出来
   render.EchoUser('你·STEER', text)
@@ -978,6 +1076,10 @@ def SteerQueued(blocks: list<dict<any>>, text: string)
 enddef
 
 def HandleSteerResult(result: any)
+  # 首探成功 = 转向已生效，同样要关回放抑制窗（评审 W4：这条路径不经过 FirePrompt/
+  # FireSteer 的关窗点）。startedNewTurn 的时序成立——stdout 按行同步分发，这里的
+  # 关窗先于该轮的第一条 chunk
+  EndReplaySuppression()
   var r = type(result) == v:t_dict ? result : {}
   var outcome = r->get('outcome', '')
   var was_probe = steer_mode ==# 'unknown'

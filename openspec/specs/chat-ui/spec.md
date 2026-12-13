@@ -47,7 +47,7 @@ TBD - created by archiving change add-chat-ui-baseline. Update Purpose after arc
 
 ### Requirement: 流式消息拼接渲染
 
-同一轮次内的 agent_message_chunk 按到达顺序拼接呈现：首 chunk 开启流式块，后续 chunk 追加到块尾（chunk 文本内的换行分段成行），不逐 chunk 独立成行。流式块在轮次结束（stopReason）或其他消息类型（工具调用 / 计划 / 用户消息 / usage）到达时收尾；收尾后的下一轮次流式块重新开块，不拼接已收尾块。
+同一轮次内的 agent_message_chunk 按到达顺序拼接呈现：首 chunk 开启流式块，后续 chunk 追加到块尾（chunk 文本内的换行分段成行），不逐 chunk 独立成行。流式块在轮次结束（stopReason）或其他消息类型（工具调用 / 计划 / 用户消息 / usage）到达时收尾；收尾后的下一轮次流式块重新开块，不拼接已收尾块。流式块的续行始终位于输入区分隔线之上——无论单个 chunk 含多少换行、也无论流式块是否被其他消息打断后重新开块，分隔线与其下的输入区结构不被破坏。
 
 #### Scenario: token 级 chunk 拼接
 
@@ -58,6 +58,16 @@ TBD - created by archiving change add-chat-ui-baseline. Update Purpose after arc
 
 - **WHEN** 单个 chunk 文本内含换行符
 - **THEN** 换行处分段成行，后续 chunk 继续拼接最后一段
+
+#### Scenario: chunk 含多个换行
+
+- **WHEN** 单个 chunk 文本内含两个及以上换行（如一次推出多段正文）
+- **THEN** 每一段各成一行且全部位于分隔线之上，没有任何一段落入输入区
+
+#### Scenario: 流式块被打断后重新开块
+
+- **WHEN** 流式块正在输出时被其他消息类型打断，随后又有新的 agent 消息开块（如长回答途中用户发送转向消息）
+- **THEN** 不出现分隔线与正文粘连的行，分隔线之下没有非空内容；输入区仍可正常读取与清空
 
 #### Scenario: 跨轮次不残留拼接
 
@@ -160,7 +170,7 @@ TBD - created by archiving change add-chat-ui-baseline. Update Purpose after arc
 
 ### Requirement: 推回去重
 
-客户端已本地回显的轮次内，agent 随后推来的 `user_message_chunk` 不重复显示（按「本轮是否已回显」的轮次状态判定，不做文本比对）。该状态在轮次结束与会话切换时清除——之后到达的 `user_message_chunk` 照常显示。
+客户端已本地回显的轮次内，agent 随后推来的 `user_message_chunk` 不重复显示（按「本轮是否已回显」的轮次状态判定，不做文本比对）。该状态在轮次结束与会话切换时清除——之后到达的 `user_message_chunk` 照常显示；但加载会话时 agent 重推的历史属于回放，按「会话恢复加载」的回放抑制规则不呈现，不在此列。
 
 #### Scenario: 会推回的桥不双显
 
@@ -169,7 +179,7 @@ TBD - created by archiving change add-chat-ui-baseline. Update Purpose after arc
 
 #### Scenario: 轮次结束后到达的推回照常显示
 
-- **WHEN** 无轮次进行，或当前轮次尚未被本地回显时，收到 `user_message_chunk`（如加载会话时 agent 回放历史、上一轮结束后才到达的迟到推回）
+- **WHEN** 无轮次进行，或当前轮次尚未被本地回显时，收到 `user_message_chunk`（如上一轮结束后才到达的迟到推回）
 - **THEN** 照常显示为 `[你]` 行
 
 #### Scenario: 主动停止后的状态不残留

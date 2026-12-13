@@ -184,9 +184,12 @@ def StreamChunk(text: string)
     if i == 0
       setbufline(b, stream_lnum, cur .. segs[0])
     else
-      appendbufline(b, stream_lnum + i - 1, segs[i])
+      # fix-session-switch ④：先自增，再插在「上一段所在的行」之后。
+      # 此前写成 appendbufline(b, stream_lnum + i - 1, …) 又在下面自增——重复计数，
+      # i>=2 时多算一格，续行落到分隔线之下（含 ≥2 个换行的 chunk 第三段起必掉）
       stream_lnum += 1
       input_lnum += 1
+      appendbufline(b, stream_lnum - 1, segs[i])
       grew_rows = true
     endif
   endfor

@@ -399,21 +399,30 @@ endwhile
 call s:Check('sess_list_rendered',
       \ s:chat_all =~# '\[SESS\] 1. 可恢复的会话' && s:chat_all =~# '\[SESS\] 2. 已过期会话')
 
-" load 成功：sessionId 替换 + 恢复行 + mock 确认消息
+" load 成功：sessionId 替换 + 恢复行。
+" 行为变更（fix-session-switch，2026-12-13）：此前这里死等并硬断言 mock 的回放
+" 文本「已恢复 mock 会话」出现。那是 agent 处理 load 时重推的历史——现在回放
+" 不再呈现（spec「会话恢复加载」的回放抑制；真机两桥都会重推整段历史，与已有
+" 记录重复）。mock 的 load 时序也改成与真实桥一致：先回放、后响应。
+" 语义变更，不是回归。
 let s:sid_before = agent_shell#session#SessionId()
 AgentSessionLoad 1
 let s:deadline = localtime() + 5
 while localtime() < s:deadline
   sleep 50m
-  if join(getbufline(bufnr('agent-shell-chat'), 1, '$'), "\n") =~# '已恢复 mock 会话'
+  if join(getbufline(bufnr('agent-shell-chat'), 1, '$'), "\n") =~# '已恢复会话：可恢复的会话'
     break
   endif
 endwhile
 let s:chat_all = join(getbufline(bufnr('agent-shell-chat'), 1, '$'), "\n")
 call s:Check('sess_load_success',
       \ agent_shell#session#SessionId() ==# 'sess_mock_known'
-      \ && s:chat_all =~# '已恢复会话：可恢复的会话'
-      \ && s:chat_all =~# '已恢复 mock 会话')
+      \ && s:chat_all =~# '已恢复会话：可恢复的会话')
+" 回放被抑制：那条 mock 的历史消息不呈现
+call s:Check('sess_load_replay_suppressed',
+      \ len(filter(copy(getbufline(bufnr('agent-shell-chat'), 1, '$')), 'v:val =~# "已恢复 mock 会话"')) == 0)
+" load 响应之后窗口是关着的（不能吞掉之后的正常输出）
+call s:Check('sess_load_window_closed', !agent_shell#session#IsSuppressingReplay())
 
 " load 失败（expired 条目）：错误 + sessionId 不变
 AgentSessionLoad 2
