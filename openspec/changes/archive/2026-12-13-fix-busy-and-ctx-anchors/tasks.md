@@ -41,5 +41,5 @@
 - [x] 4.1 评审意见的落位复核（W1 已扩范围、W2 已扩范围、W3 改有参、W4 加 try/catch）；范围扩大后是否需要复审由作者判断
 - [x] 4.2 突变验证：A 去掉三个 `return` 中的任一个 → 对应 case 红；B 去掉 `stream_lnum` 平移 → 情形 1-3 红、对照不红；去掉 `tool_blocks` 平移 → 工具块 case 红
 - [x] 4.3 verify 三维（tasks 声明的每条断言名都存在于结果文件）→ archive → 合并 spec delta（prod-features 两条 MODIFIED、chat-ui 一条 MODIFIED）
-- [ ] 4.4 README：Backlog 移除「评审顺带发现的两个独立缺陷」
-- [ ] 4.5 提交 → push → CI 绿（按 headSha 核对 run）。**不发版**
+- [x] 4.4 README：Backlog 移除「评审顺带发现的两个独立缺陷」
+- [x] 4.5 提交 → push → CI 绿（按 headSha 核对 run）。**不发版**
