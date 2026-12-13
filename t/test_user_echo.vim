@@ -147,9 +147,20 @@ call agent_shell#session#ClearContext()
 call agent_shell#session#SendPromptText('turn-a')
 call s:WaitPerm()
 call agent_shell#session#SendPromptText('queued-b')
-sleep 200m
+" 同步锚用状态，不用固定 sleep（2026-12-13 CI 与本地各复现约 5% 的间歇红）：
+" 「入队不回显」是一个**不变量**——只要第一轮还挂着（busy 且权限未答复），queued-b
+" 就不可能被出队、也就不可能回显。等到「入队已完成」这个确定的状态再断言，
+" 并把不变量本身（busy、队里有它）一起断进去
+let s:d = localtime() + 5
+while localtime() < s:d
+  sleep 50m
+  if agent_shell#session#QueueDepth() == 1 && s:Chat() =~# '排队中'
+    break
+  endif
+endwhile
 call s:Check('echo_queue_not_until_dequeue',
       \ s:Count('[你]', 'turn-a') == 1 && s:Count('[你]', 'queued-b') == 0
+      \ && agent_shell#session#IsBusy() && agent_shell#session#QueueDepth() == 1
       \ && s:Chat() =~# '排队中')
 " 结束第一轮 → 出队发送 → 第二条回显
 AgentPermReject
