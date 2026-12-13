@@ -302,6 +302,23 @@ export def ContextChanged()
       appendbufline(b, at - 1, rows)
       input_lnum += len(rows)
     endif
+    # 同步另外两个行号锚（fix-busy-and-ctx-anchors design D2）：render.vim 有三个
+    # 行号锚——input_lnum（分隔线）、stream_lnum（流式块）、tool_blocks（各工具块
+    # 摘要行）。上面只调了 input_lnum；待发区在流式块 / 工具块**上方**变高变矮时，
+    # 它们整体平移，后两个锚必须跟着动，否则：
+    #   - 流式块：后续 chunk 追加到错误的行（变矮时直接写到分隔线上）
+    #   - 工具块：tool_call_update 按旧行号 setbufline，**覆盖**别的行（实测把一条
+    #     附件条目改写成了 TOOL 摘要，真工具块仍停在 pending）
+    # 条件「锚在旧块末行之下」：下方的块才受影响；待发区下方的插入不移动已有的块
+    var delta = len(rows) - old_h
+    if stream_lnum > 0 && stream_lnum >= start + old_h
+      stream_lnum += delta
+    endif
+    for [tid, tlnum] in items(tool_blocks)
+      if tlnum >= start + old_h
+        tool_blocks[tid] = tlnum + delta
+      endif
+    endfor
   elseif !empty(rows)
     # 新块：经 LogLines 插到分隔线上方
     LogLines(rows)

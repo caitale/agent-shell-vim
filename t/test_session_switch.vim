@@ -12,6 +12,8 @@
 "                          泄漏」这个具体机制。突变验证实证：初稿方案下
 "                          autoload_chain_replay_suppressed 恰好红这一条）
 "          steer_probe   MOCK_LOAD_TIMEOUT=1（未热身转向 → 首探 → HandleSteerResult）
+"          mode_reject_busy / load_error_busy   （fix-busy-and-ctx-anchors：轮次进行中
+"                        独立请求失败不碰轮次状态；无需 MOCK_LOAD_*）
 "          steer_native  MOCK_LOAD_TIMEOUT=1（preset 声明 steering=native → FireSteer）
 " MOCK_LOAD_TIMEOUT=1 让 load 不响应，窗口只能靠「被测的那个关窗点」关——
 " 这样每个 case 测的才是它声称的那一项，而不是被 load 响应顺手关掉。
@@ -233,6 +235,62 @@ elseif s:case ==# 'autoload'
   call s:Check('autoload_cmds_update_rendered', s:Hits('[CMD]') >= 1)
   call s:Check('autoload_window_closed', !agent_shell#session#IsSuppressingReplay())
   call s:Check('autoload_sep_intact', s:SepIntact())
+
+elseif s:case ==# 'mode_reject_busy' || s:case ==# 'load_error_busy'
+  " ===== A（fix-busy-and-ctx-anchors）：独立于轮次的请求失败，不碰轮次状态 =====
+  " 修前：HandleResponse 的错误分支链末尾是 BusyClear()——模式被拒 / load 的 error
+  " 都会落到底部，把进行中轮次的 busy（以及取消状态、回显位、队列出队）一并清掉，
+  " 随后 busy 守卫失效。既有测试只在空闲态测过「模式被拒」，所以一直没发现。
+  "
+  " 列表要在进轮次**之前**渲染好：busy 中 :AgentSessionList 自己就被守卫拦住。列表
+  " 为空时 LoadByNumber 报「序号无效」、根本不调 LoadEntry——那样突变（去掉 return）
+  " 下 sid 也不会变，「守卫恢复」的断言就空真了
+  AgentSessionList
+  sleep 600m
+  call s:Check('indep_list_rendered', s:Hits('[SESS] 1. 可恢复的会话') == 1)
+  call agent_shell#session#SendPromptText('turn-during-independent-error')
+  call s:Check('indep_turn_busy', s:WaitPerm() && agent_shell#session#IsBusy())
+  if s:case ==# 'mode_reject_busy'
+    AgentMode reject_me
+    " 首探式异步：响应要等（立刻断言时文案还没到）
+    let s:d = localtime() + 5
+    while localtime() < s:d
+      sleep 100m
+      if s:Hits('模式切换被拒') > 0
+        break
+      endif
+    endwhile
+    call s:Check('mode_reject_keeps_busy', agent_shell#session#IsBusy())
+    call s:Check('mode_reject_keeps_perm', agent_shell#session#PendingPerm() > 0)
+    call s:Check('mode_reject_error_shown', s:Hits('模式切换被拒') == 1)
+  else
+    " 直调底层 LoadEntry 是为了模拟「load 更早发出、它的 error 在轮次期间才到」的
+    " 真实时序——**绕过了 busy 守卫**（命令层的 :AgentSessionLoad 在轮次中发不出去）。
+    " mock 对 sess_mock_expired 立刻回 -32602
+    call agent_shell#session#LoadEntry({'sessionId': 'sess_mock_expired', 'cwd': '/tmp', 'title': 'x'}, 0)
+    let s:d = localtime() + 5
+    while localtime() < s:d
+      sleep 100m
+      if s:Hits('session/load 失败') > 0
+        break
+      endif
+    endwhile
+    call s:Check('load_error_keeps_busy', agent_shell#session#IsBusy())
+    call s:Check('load_error_keeps_perm', agent_shell#session#PendingPerm() > 0)
+    call s:Check('load_error_shown', s:Hits('session/load 失败') == 1)
+  endif
+  " A 的后果：busy 守卫恢复。列表已渲染 → 突变（busy 被误清）时这条 load 会真的
+  " 执行、sid 变成 sess_mock_known → 两半都红
+  let s:sid_guard = agent_shell#session#SessionId()
+  AgentSessionLoad 1
+  sleep 800m
+  call s:Check(s:case .. '_guard_restored',
+        \ s:Hits('轮次进行中') == 1
+        \ && agent_shell#session#SessionId() ==# s:sid_guard)
+  " 收尾：答复挂起的权限，轮次正常结束（没留下半清的状态）
+  AgentPermReject
+  call s:Check(s:case .. '_turn_finishes', s:WaitTurns(1, 5))
+  call s:Check(s:case .. '_busy_cleared_after_turn', !agent_shell#session#IsBusy())
 
 elseif s:case ==# 'steer_probe' || s:case ==# 'steer_native'
   " ================= 转向关窗：两条路径 =================

@@ -253,7 +253,7 @@ UI 说明：轮次进行中聊天窗口状态行显示旋转 busy 指示；工�
 ## 测试
 
 ```sh
-./t/run.sh        # headless 全链路（339 断言，零 token）
+./t/run.sh        # headless 全链路（367 断言，零 token）
 
 traffic 回放（M5-b）：`t/replay/` 里的真实流量样本（claude/pi 录制）经 `:AgentReplay <file>` 回放驱动全解析链——mock 夹具验证"契约被正确建模"，回放验证"契约本身没被误读"（两者互补）。录制指南见 `t/replay/README.md`。
 # 真实 agent 冒烟（手动，耗 token）：
@@ -266,7 +266,7 @@ CI：GitHub Actions，Vim 9.1/9.2 矩阵（`.github/workflows/test.yml`）。
 
 **已交付**：M0 骨架 → M1 聊天 UI 基线 → M2 改动审查（vimdiff）→ M3 会话管理 → M4 生产力（补全/队列/成本/模式/图片）→ M5-a steering 中途转向 + M5-b traffic 回放 → **v0.2.0 真实试用驱动打磨**（流式拼接渲染 / 视图滚动跟随 / vim9 vimrc 兼容 / stderr 分级 / :AgentPick）→ **v0.3.0 轮次取消 + 上下文注入**（对拍 agentic.nvim 补齐的交互缺口：`<C-c>` 取消、文件/选区/诊断一键入上下文、待发附件可视管理）→ **v0.3.1 用户消息本地回显**（修复真实 agent 下自己发的消息不显示）→ **v0.4.0 切换会话修复**（pi 上切换生效、不再重播历史、多行消息不再掉进输入区）。
 
-**Backlog**（按用户反馈优先）：并行多会话（多个会话同时跑、随时看进度——需把插件从单 agent 重构为多 agent；此前记的「切换不停轮次」描述有误：切换本就在同一进程内完成、不重启 agent，已随切换会话修复一并验证）、编辑器↔终端互通、popup 预览、图片预览。评审顺带发现的两个独立缺陷待修：流式块开着时增删待发区会让块行号偏移；`:AgentMode` 被拒会误清进行中轮次的 busy。详见 `research/competitive-analysis/`。
+**Backlog**（按用户反馈优先）：并行多会话（多个会话同时跑、随时看进度——需把插件从单 agent 重构为多 agent；此前记的「切换不停轮次」描述有误：切换本就在同一进程内完成、不重启 agent，已随切换会话修复一并验证）、编辑器↔终端互通、popup 预览、图片预览。详见 `research/competitive-analysis/`。
 
 ## 目录
 

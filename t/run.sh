@@ -56,6 +56,9 @@ cat /tmp/as_echo_att_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
 # 流式续行的行号记账（fix-session-switch ④：含 ≥2 个换行的 chunk 不再把续行掉进输入区）
 vim -Nu NONE -n -es -S t/test_stream_newlines.vim -c 'qa!' || true
 cat /tmp/as_stream_nl_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+# 待发区高度变化后流式块 / 工具块的行号锚同步（fix-busy-and-ctx-anchors B）
+vim -Nu NONE -n -es -S t/test_ctx_stream_anchor.vim -c 'qa!' || true
+cat /tmp/as_ctx_anchor_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
 # 切换会话：id 回退请求 + 回放抑制（fix-session-switch ①③）——按 case 分子进程，
 # MOCK_LOAD_* 在子进程启动时读取。格式 "case|ENV=.. ENV=.."。
 # autoload 那条**不要**设 MOCK_LOAD_TIMEOUT：它要 load 正常响应才能钉住
@@ -68,6 +71,8 @@ for SW in \
   "load_fail|MOCK_LOAD_TIMEOUT=1" \
   "new_closes|MOCK_LOAD_TIMEOUT=1" \
   "autoload|MOCK_LOAD_SHAPE=pi MOCK_LOAD_REPLAY=full" \
+  "mode_reject_busy|" \
+  "load_error_busy|" \
   "steer_probe|MOCK_LOAD_TIMEOUT=1" \
   "steer_native|MOCK_LOAD_TIMEOUT=1"
 do

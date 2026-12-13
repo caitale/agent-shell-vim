@@ -749,8 +749,15 @@ def HandleResponse(msg: dict<any>)
   var id = msg['id']
   if msg->has_key('error')
     var err = msg['error']
+    # fix-busy-and-ctx-anchors design D1：错误分支链的末尾是 BusyClear()——它不只清
+    # busy，还 EndStream / 清取消状态 / 清回显位 / 触发队列出队。**只有轮次请求
+    # （prompt）的失败才意味着轮次结束**；独立于轮次的请求失败时必须 return，
+    # 否则会把进行中轮次的一整套状态清掉（实测：随后 busy 守卫失效，轮次中能切换
+    # 会话）。id_steer 早有 return；list / load / set_mode 此前漏了。
+    # 日后再加新的独立请求，其错误分支也要记得 return。
     if id == id_list
       render.Log('ERR', $'session/list 失败：{err->get("message", "")}')
+      return
     elseif id == id_load
       render.Log('ERR', $'session/load 失败（{err->get("code", "?")}）：{err->get("message", "")}')
       # load 失败也要关回放抑制窗（fix-session-switch design D3 第 2 项）：
@@ -764,6 +771,7 @@ def HandleResponse(msg: dict<any>)
       endif
       loading_entry = {}
       load_from_registry = false
+      return  # 不走末尾 BusyClear：load 独立于轮次——慢 load 的 error 可能在新轮次期间才到
     elseif id == id_session_new
       # spec：「session/new 被拒绝」——错误呈现，不进入可用会话
       render.Log('ERR', $'session/new 被拒绝（{err->get("code", "?")}）：{err->get("message", "")}')
@@ -772,6 +780,7 @@ def HandleResponse(msg: dict<any>)
       return  # C-3：steer 错误不走末尾 BusyClear（挂起轮不受影响——spec R3-3）
     elseif id == id_set_mode
       render.Log('MODE', $'模式切换被拒（{err->get("code", "?")}）：{err->get("message", "")}')
+      return  # 不走末尾 BusyClear：模式切换独立于轮次，被拒不影响进行中的轮次
     elseif id == id_initialize
       render.Log('ERR', $'initialize 失败：{err->get("message", "")}')
     else
