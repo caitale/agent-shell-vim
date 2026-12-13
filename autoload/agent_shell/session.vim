@@ -43,6 +43,12 @@ var last_usage: dict<any> = {}
 # M4：prompt 队列（B1/W2：元素=完整 blocks 快照 + sid 快照）
 var queue: list<dict<any>> = []
 var dequeue_timer = 0
+# defer-switch-until-idle（design D1）：待切换。
+#   {kind: 'load', entry: {sessionId, cwd, title, …}, from_registry: bool} 或 {kind: 'new'}
+#   空 = 没有。**独立于轮次状态**——不参与 busy / 队列 / 取消的任何判断，只在轮次出口
+#   （BusyClear）与两处悬空路径（QueueClear / DequeueFire 清队）被检查。
+#   只能在忙时登记：不忙时带 ! 的命令直接执行，不进这个槽。
+var deferred_switch: dict<any> = {}
 # M4：图片附件槽
 var pending_image: dict<any> = {}  # {path, b64, mime}
 # M4：模式与配置（握手 new 与 load 双处解析——2026-11-20 实测 load 也返回 modes）
@@ -555,6 +561,12 @@ export def QueueClear()
   endif
   queue = []
   render.Log('QUEUE', $'已清空队列（{n} 条）')
+  # defer-switch-until-idle design D2（评审 W1 的悬空路径 1）：150ms 出队窗口内清队——
+  # 停表之后不会再进 BusyClear，待切换会永久悬空。此时轮次已结束（!busy）、队列也空了，
+  # 「排的话说完再切」的条件已满足 → 立即执行。n > 0：对着空队列清一次不该触发
+  if n > 0 && !busy
+    RunDeferredSwitch()
+  endif
 enddef
 
 # BusyClear 收口：出队（单例 timer 150ms）
@@ -570,6 +582,13 @@ def DequeueFire(_: number)
   if !protocol.Running() || busy || empty(queue)
     queue = []
     render.Log('QUEUE', '会话已变化，队列已清空')
+    # defer-switch-until-idle design D2（悬空路径 2）：进程没了（绕过 Stop 的
+    # protocol.Stop）→ 这里清队 return、不开新一轮，待切换没人管。只在**不忙且
+    # agent 已停**时补调（RunDeferredSwitch 会因 !Running 放弃并提示）——
+    # 不能无条件调：150ms 内用户发了新消息令 busy = true 时也会进这个分支
+    if !busy && !protocol.Running()
+      RunDeferredSwitch()
+    endif
     return
   endif
   if queue[0]['sid'] !=# session_id
@@ -954,10 +973,86 @@ def BusyClear()
   # 会被误吞。真实桥不推所以察觉不到，会推的桥（mock）下一轮就丢回显
   echoed_this_turn = false
   ScheduleDequeue()  # M4：轮次结束→队列依序接力
+  # defer-switch-until-idle design D2：排在 ScheduleDequeue **之后**——
+  # 队列非空时 RunDeferredSwitch 直接 return（排队消息先发，那一轮的 BusyClear 会再回来）
+  RunDeferredSwitch()
+enddef
+
+# ---------- 待切换（defer-switch-until-idle） ----------
+
+# 登记时给用户看的标签
+def DeferredLabel(target: dict<any>): string
+  if target->get('kind', '') ==# 'new'
+    return '新会话'
+  endif
+  var e = target->get('entry', {})
+  var title = e->get('title', '')
+  if title !=# ''
+    return title
+  endif
+  return strpart(e->get('sessionId', ''), 0, 8)
+enddef
+
+# 登记待切换（覆盖前次）。sessions.vim 的 busy 分支调用——只能从那里进
+export def DeferSwitch(kind: string, entry: dict<any> = {}, from_registry: bool = false)
+  deferred_switch = {kind: kind, entry: copy(entry), from_registry: from_registry}
+  render.Log('SESS', $'⏳ 轮次结束后切换到 {DeferredLabel(deferred_switch)}（:AgentSessionLoad cancel 取消）')
+  render.NotifyBusyChanged()
+enddef
+
+export def CancelDeferredSwitch(): bool
+  if empty(deferred_switch)
+    render.Log('SESS', '没有待切换')
+    return false
+  endif
+  deferred_switch = {}
+  render.Log('SESS', '已取消待切换')
+  render.NotifyBusyChanged()
+  return true
+enddef
+
+export def HasDeferredSwitch(): bool
+  return !empty(deferred_switch)
+enddef
+
+# 轮次出口调用（BusyClear / QueueClear / DequeueFire 清队分支）
+def RunDeferredSwitch()
+  if empty(deferred_switch)
+    return
+  endif
+  # 排队的消息还没发完：DequeueFire 会开新一轮，那一轮的 BusyClear 会再回到这里
+  if !empty(queue)
+    return
+  endif
+  var target = deferred_switch
+  # **先清槽再发**（design D3）：主动 RequestNew() 被拒时错误响应落进 HandleResponse
+  # 的 else 分支 → BusyClear() → 又回到这里；槽不清会「执行 → 被拒 → 再执行」地循环。
+  # LoadEntry 失败走 id_load 分支（有 return），不清槽则下一轮结束会把失败的 load 重发
+  deferred_switch = {}
+  render.NotifyBusyChanged()
+  if !protocol.Running()
+    render.Log('SESS', '待切换放弃：agent 已停止')
+    return
+  endif
+  render.Log('SESS', $'轮次已结束，切换到 {DeferredLabel(target)}')
+  if target->get('kind', '') ==# 'new'
+    RequestNew()
+  else
+    # from_registry 透传：来自登记表的目标照常走「失效条目降级」
+    LoadEntry(target->get('entry', {}), target->get('from_registry', false))
+  endif
 enddef
 
 # M4 会话边界统一清理（design B1①/W1）：队列/附件/usage
 def ResetSessionState()
+  # defer-switch-until-idle design D6：4 处调用者（Stop / 握手 new / 主动 new /
+  # HandleLoadResult）都是会话边界——agent 停了或会话已经变了，待切换没有意义。
+  # 要刷 statusline：Stop() 里本函数在 if busy **之前**，不忙时进来没人替它重画
+  if !empty(deferred_switch)
+    deferred_switch = {}
+    render.Log('SESS', '待切换已清除')
+    render.NotifyBusyChanged()
+  endif
   render.EndStream()  # 会话切换收尾流式块（防跨会话悬挂拼接）
   ClearCancelling()  # 会话切换也清取消状态（防御）
   # 清回显位（fix-user-echo design D3）——两个理由：

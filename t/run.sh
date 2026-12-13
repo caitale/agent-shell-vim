@@ -59,6 +59,11 @@ cat /tmp/as_echo_att_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
 # 流式续行的行号记账（fix-session-switch ④：含 ≥2 个换行的 chunk 不再把续行掉进输入区）
 vim -Nu NONE -n -es -S t/test_stream_newlines.vim -c 'qa!' || true
 cat /tmp/as_stream_nl_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+# 轮次结束后自动切换（defer-switch-until-idle）——按 case 分子进程。**不要设 MOCK_LOAD_TIMEOUT**
+for DCASE in basic cancel paths queue bare idle; do
+  MOCK_DEFER_CASE=$DCASE vim -Nu NONE -n -es -S t/test_defer_switch.vim -c 'qa!' || true
+  cat /tmp/as_defer_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+done
 # 待发区高度变化后流式块 / 工具块的行号锚同步（fix-busy-and-ctx-anchors B）
 vim -Nu NONE -n -es -S t/test_ctx_stream_anchor.vim -c 'qa!' || true
 cat /tmp/as_ctx_anchor_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null

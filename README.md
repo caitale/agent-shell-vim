@@ -179,6 +179,9 @@ preset 可显式声明：`{'cmd': [...], 'steering': 'native'|'queued'|'none'}`�
 :AgentSessionLoad       " 无参：恢复最近登记的会话（agent 未运行时按登记 preset 自动启动）
 :AgentSessionLoad 2     " 按列表序号恢复
 :AgentSessionNew        " 在当前 agent 内新建会话（切换全新上下文）
+:AgentSessionLoad! 2    " 轮次进行中也不放弃：登记「待切换」，本轮（及排队的消息）跑完后自动切
+:AgentSessionNew!       " 同上，轮次结束后新建会话
+:AgentSessionLoad cancel " 取消待切换
 :AgentSessionCurrent    " 显示当前 preset / sessionId / 标题
 ```
 
@@ -253,7 +256,7 @@ UI 说明：轮次进行中聊天窗口状态行显示旋转 busy 指示；工�
 ## 测试
 
 ```sh
-./t/run.sh        # headless 全链路（396 断言，零 token）
+./t/run.sh        # headless 全链路（457 断言，零 token）
 
 traffic 回放（M5-b）：`t/replay/` 里的真实流量样本（claude/pi 录制）经 `:AgentReplay <file>` 回放驱动全解析链——mock 夹具验证"契约被正确建模"，回放验证"契约本身没被误读"（两者互补）。录制指南见 `t/replay/README.md`。
 # 真实 agent 冒烟（手动，耗 token）：
@@ -266,7 +269,7 @@ CI：GitHub Actions，Vim 9.1/9.2 矩阵（`.github/workflows/test.yml`）。
 
 **已交付**：M0 骨架 → M1 聊天 UI 基线 → M2 改动审查（vimdiff）→ M3 会话管理 → M4 生产力（补全/队列/成本/模式/图片）→ M5-a steering 中途转向 + M5-b traffic 回放 → **v0.2.0 真实试用驱动打磨**（流式拼接渲染 / 视图滚动跟随 / vim9 vimrc 兼容 / stderr 分级 / :AgentPick）→ **v0.3.0 轮次取消 + 上下文注入**（对拍 agentic.nvim 补齐的交互缺口：`<C-c>` 取消、文件/选区/诊断一键入上下文、待发附件可视管理）→ **v0.3.1 用户消息本地回显**（修复真实 agent 下自己发的消息不显示）→ **v0.4.0 切换会话修复**（pi 上切换生效、不再重播历史、多行消息不再掉进输入区）→ **v0.4.1 稳定性修复**（轮次进行中请求失败不再误清轮次状态；增删待发附件后流式输出与工具块不再写错行）→ **v0.5.0 多 Vim 并用**（会话登记表按工作目录隔离、互不覆盖；无参恢复取当前目录的最近会话）。
 
-**Backlog**（按用户反馈优先）：并行多会话（**搁置，待选路线**——三个选项：只在安全点切换 / 切走时后台轮次静默 / 真正按会话隔离轮次状态；后者需把 busy、权限、队列、取消、转向等全部按会话重构，是真正的多 agent 重构。两桥的 update 都带正确 sessionId，前提已实证；但真实桥在 load 另一会话时是否让旧轮次继续跑，尚未受控验证；此前记的「切换不停轮次」描述有误：切换本就在同一进程内完成、不重启 agent，已随切换会话修复一并验证）、编辑器↔终端互通、popup 预览、图片预览。详见 `research/competitive-analysis/`。
+**Backlog**（按用户反馈优先）：并行多会话——**选项 A 已做**（`:AgentSessionLoad!`：等本轮结束后自动切换，见上）；B（切走时后台轮次静默，丢输出、不推荐）与 C（真正按会话隔离轮次状态——busy、权限、队列、取消、转向全要按会话重构，是多 agent 重构）仍搁置。原三选项说明：后者需把 busy、权限、队列、取消、转向等全部按会话重构，是真正的多 agent 重构。两桥的 update 都带正确 sessionId，前提已实证；但真实桥在 load 另一会话时是否让旧轮次继续跑，尚未受控验证；此前记的「切换不停轮次」描述有误：切换本就在同一进程内完成、不重启 agent，已随切换会话修复一并验证）、编辑器↔终端互通、popup 预览、图片预览。详见 `research/competitive-analysis/`。
 
 ## 目录
 

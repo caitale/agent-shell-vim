@@ -581,10 +581,13 @@ enddef
 
 # statusline 表达式入口（export 注册 # 全局名供 %{...} 引用）
 export def StatusLine(): string
+  # defer-switch-until-idle design D7：待切换的标记**两个分支都画**——它只能在忙时
+  # 登记，整个等待期间都走 busy 分支；只在空闲时画等于等待全程不可见
+  var defer = session.HasDeferredSwitch() ? ' ⏳' : ''
   if session.IsBusy()
-    return BUSY_FRAMES[busy_frame_idx % len(BUSY_FRAMES)] .. ' agent working…' .. session.UsageBrief()
+    return BUSY_FRAMES[busy_frame_idx % len(BUSY_FRAMES)] .. ' agent working…' .. session.UsageBrief() .. defer
   endif
-  return 'agent-shell' .. session.UsageBrief()
+  return 'agent-shell' .. session.UsageBrief() .. defer
 enddef
 
 # session 在轮次起止时调用
@@ -594,8 +597,16 @@ export def NotifyBusyChanged()
     return
   endif
   if session.IsBusy()
-    if busy_timer == 0 && bufwinnr(b) != -1
-      busy_timer = timer_start(120, (t: number) => Tick(t), {repeat: -1})
+    # 先判窗口在不在，再分「起表 / 重画」（defer-switch-until-idle design D7）：
+    # 登记待切换时 timer 已在跑，⏳ 不重画要等下一帧（≤120ms）。不能直接加 else——
+    # 会误伤「忙但窗口没显示」（bufwinnr == -1，headless 就是）
+    var w = bufwinnr(b)
+    if w != -1
+      if busy_timer == 0
+        busy_timer = timer_start(120, (t: number) => Tick(t), {repeat: -1})
+      else
+        win_execute(win_getid(w), 'redrawstatus')  # 与 BusyTeardown / Tick 同一写法
+      endif
     endif
   else
     BusyTeardown()

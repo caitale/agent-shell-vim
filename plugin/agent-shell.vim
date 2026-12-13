@@ -71,8 +71,10 @@ command! -nargs=1 AgentSend call session.SendPromptText(<q-args>)
 command! AgentPermAllow call session.PermAnswer('allow_once')
 command! AgentPermReject call session.PermAnswer('reject_once')
 command! AgentSessionList call sessions.ListSessions()
-command! -nargs=? AgentSessionLoad call sessions.LoadDispatch(<q-args>)
-command! AgentSessionNew call sessions.NewSession()
+# -bang（defer-switch-until-idle）：<bang> 展开成字面的 ! 或空串，**不能直接当实参**
+# （不带 ! 是 E119、带 ! 是 E15）——实测正确写法是 '<bang>' ==# '!' ? 1 : 0
+command! -nargs=? -bang AgentSessionLoad call sessions.LoadDispatch(<q-args>, '<bang>' ==# '!' ? 1 : 0)
+command! -bang AgentSessionNew call sessions.NewSession('<bang>' ==# '!' ? 1 : 0)
 command! AgentSessionCurrent call sessions.ShowCurrent()
 command! AgentQueueClear call session.QueueClear()
 command! AgentUsage call session.ShowUsage()

@@ -215,19 +215,41 @@ export def ListSessions()
   session.RequestList()
 enddef
 
-# 命令分发：:AgentSessionLoad 无参→登记表最近一条；带参→列表序号
-export def LoadDispatch(arg: string)
+# defer-switch-until-idle：busy 时的两种提示。load / new 告知可加 !；
+# :AgentSessionList 没有 !（只读），它的提示不含后半句
+const BUSY_HINT = '轮次进行中，稍后再试'
+const BUSY_HINT_BANG = '轮次进行中，稍后再试（加 ! 可等本轮结束后自动切换）'
+
+# 命令分发：:AgentSessionLoad 无参→登记表最近一条；带参→列表序号；cancel→取消待切换
+export def LoadDispatch(arg: string, force: number = 0)
+  # cancel 先于一切（忙不忙、带不带 ! 都一样）。必须 trim：<q-args> 保留**尾部**
+  # 空格（':AgentSessionLoad cancel  ' 得 'cancel  '），不 trim 会落到
+  # LoadByNumber(str2nr('cancel  ')) = LoadByNumber(0) →「序号无效」
+  if trim(arg) ==# 'cancel'
+    session.CancelDeferredSwitch()
+    return
+  endif
   if arg ==# ''
-    LoadLatest()
+    LoadLatest(force)
   else
-    LoadByNumber(str2nr(arg))
+    LoadByNumber(str2nr(arg), force)
   endif
 enddef
 
-export def LoadByNumber(n: number)
-  # verify C-2：busy 守卫（spec：轮次中 load/list/new 任一拒绝）
+export def LoadByNumber(n: number, force: number = 0)
   if session.IsBusy()
-    render.Log('SESS', '轮次进行中，稍后再试')
+    # 带 !：登记待切换。先解析目标——序号无效时没有东西可登记，报原来的提示
+    if force
+      var target = EntryByNumber(n)
+      if empty(target)
+        render.Log('SESS', $'序号无效（1-{len(ListEntries())}），先 :AgentSessionList')
+        return
+      endif
+      # 存快照：等待期间列表可能被刷新，序号就指向别的会话了
+      session.DeferSwitch('load', target, false)
+      return
+    endif
+    render.Log('SESS', BUSY_HINT_BANG)
     return
   endif
   # verify SUGGESTION ⑤：带参 load 的 agent 未启动提示（scenario 8 可达）
@@ -244,10 +266,18 @@ export def LoadByNumber(n: number)
 enddef
 
 # 无参 load：登记表最近一条；agent 未运行时自动启动（三段异步链入口）
-export def LoadLatest()
-  # busy 守卫优先（spec：轮次中拒绝切换，先于一切判断）
+export def LoadLatest(force: number = 0)
   if session.IsBusy()
-    render.Log('SESS', '轮次进行中，稍后再试')
+    if force
+      # 无参 !：登记本目录最近的一条。没有目标可登记时报原来的空提示
+      var latest = Latest()
+      if !empty(latest)
+        # from_registry = true：自动执行时 load 失败要走「失效条目降级」
+        session.DeferSwitch('load', latest, true)
+        return
+      endif
+    endif
+    render.Log('SESS', force ? BUSY_HINT_BANG : BUSY_HINT)
     return
   endif
   var entry = Latest()
@@ -269,13 +299,17 @@ export def LoadLatest()
   endif
 enddef
 
-export def NewSession()
+export def NewSession(force: number = 0)
   if !session.Running()
     render.Log('SESS', 'agent 未启动，先 :AgentStart [preset]')
     return
   endif
   if session.IsBusy()
-    render.Log('SESS', '轮次进行中，稍后再试')
+    if force
+      session.DeferSwitch('new')
+      return
+    endif
+    render.Log('SESS', BUSY_HINT_BANG)
     return
   endif
   session.RequestNew()
