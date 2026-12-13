@@ -68,5 +68,5 @@
 
 - [x] 5.1 **复审**（初稿 5B/3W/3N 被推翻，第二稿是结构性重写——必须复审）
 - [x] 5.2 verify 三维（tasks 声明的每条断言名都存在于结果文件）→ archive → 合并 spec delta（session-management MODIFIED）
-- [ ] 5.3 README：会话管理一节补「登记表按工作目录隔离；无参恢复取当前目录的最近一条」；Backlog 重新记入「并行多会话（搁置，待选路线）」
-- [ ] 5.4 提交 → push → CI 绿（按 headSha 核对 run）。**发版与否另问**（无参恢复的目标变了 → minor）
+- [x] 5.3 README：会话管理一节补「登记表按工作目录隔离；无参恢复取当前目录的最近一条」；Backlog 重新记入「并行多会话（搁置，待选路线）」
+- [x] 5.4 提交 → push → CI 绿（按 headSha 核对 run）。**发版与否另问**（无参恢复的目标变了 → minor）
