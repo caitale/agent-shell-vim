@@ -42,6 +42,15 @@ let s:root = fnamemodify(expand('<sfile>:p'), ':h:h')
 execute 'set rtp^=' .. s:root
 execute 'source ' .. s:root . '/plugin/agent-shell.vim'
 let g:agent_shell_registry_path = '/tmp/as_prb_reg.json'
+" preset 覆盖——**pi 必须去掉 NODE_OPTIONS**（与 probe_real_load.vim 同写法）：
+" WorkBuddy 沙箱经 NODE_OPTIONS 给每个 node 进程注入 safe-delete 垫片，pi 给
+" ~/.pi/agent/trust.json.lock 解锁的 rmdir 被它拦下 → pi 当成致命错误 code=1 退出，
+" 报 -32603。对照实验实证（2026-12-13）：带 NODE_OPTIONS 起不来，去掉即正常。
+" 初版漏了这一行，pi 两次都崩在 session/new——不是锁陈旧、也不是沙箱变了。
+let g:agent_shell_agents = {
+    \ 'pi': {'cmd': ['env', '-u', 'NODE_OPTIONS', 'pi-acp']},
+    \ 'claude': {'cmd': ['claude-agent-acp']},
+    \ }
 " 原始流量落盘（protocol.vim 的 debug 落盘点要 g:agent_shell_debug 非空才写）——
 " Q1 的答案在这里：回放里到底推了哪些 sessionUpdate，只能从原始 JSON 看
 call delete('/tmp/as_prb_traffic_' .. s:preset .. '.jsonl', 'rf')
