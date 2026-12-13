@@ -70,5 +70,5 @@
 
 - [x] 6.1 初评 6B / 6W / 4N 已全部落位（见 design / tasks 的「评审 Bn / Wn」标注）。**结构性改动（取消方式、statusline 两个分支、两条悬空路径）后必须复审**
 - [x] 6.2 verify 三维 → archive → 合并 spec delta（session-management：MODIFIED + ADDED）
-- [ ] 6.3 README：会话管理一节补 `!` 的用法；Backlog 里「并行多会话」标注「选项 A 已做，B / C 仍搁置」
-- [ ] 6.4 提交 → push → CI 绿。**发版与否另问**（新增用户可见的入口 → minor）
+- [x] 6.3 README：会话管理一节补 `!` 的用法；Backlog 里「并行多会话」标注「选项 A 已做，B / C 仍搁置」
+- [x] 6.4 提交 → push → CI 绿。**发版与否另问**（新增用户可见的入口 → minor）
