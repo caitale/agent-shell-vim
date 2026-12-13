@@ -929,7 +929,15 @@ def HandleLoadResult(result: any)
   var title = loading_entry->get('title', '')
   var shown = title ==# '' ? strpart(new_sid, 0, 8) .. '…' : title
   render.Log('SESS', $'已恢复会话：{shown}（{strpart(new_sid, 0, 8)}…）')
-  sessions.Register(current_preset, new_sid, title, loading_entry->get('cwd', getcwd()))
+  # 重登记的 cwd：条目的 cwd 非空时用它（会话的原始目录——在 X 恢复了 Y 的会话，
+  # 它仍属于 Y）；**为空时回退 getcwd()**（公共区的旧条目在哪个目录被恢复，从此属于
+  # 那个目录）。此前写的是 ->get('cwd', getcwd())——键存在但为空串时返回空串，
+  # 条目会永远留在公共区。type() 保护：手工编辑的登记表可能写出 "cwd": null
+  var entry_cwd = loading_entry->get('cwd', '')
+  if type(entry_cwd) != v:t_string || entry_cwd ==# ''
+    entry_cwd = getcwd()
+  endif
+  sessions.Register(current_preset, new_sid, title, entry_cwd)
   loading_entry = {}
   pending_load = {}
   load_from_registry = false

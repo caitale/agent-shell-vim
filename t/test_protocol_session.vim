@@ -370,6 +370,9 @@ let s:chat_all = join(getbufline(bufnr('agent-shell-chat'), 1, '$'), "\n")
 call s:Check('sess_invalid_number', s:chat_all =~# '序号无效')
 
 " Stop 后：空登记表无参 load 提示 + list 提示
+" isolate-registry-by-cwd：显式清空登记表文件。旧实现靠 ResetForTest() 置
+" registry_loaded = true 跳过读盘；现在每次都读盘，文件里还有前面组写过的条目
+call writefile(['[]'], '/tmp/agent_shell_test_registry.json')
 AgentStop
 AgentSessionLoad
 let s:chat_all = join(getbufline(bufnr('agent-shell-chat'), 1, '$'), "\n")
@@ -455,22 +458,33 @@ AgentSessionCurrent
 call s:Check('sess_current_shows',
       \ join(getbufline(bufnr('agent-shell-chat'), 1, '$'), "\n") =~# 'session=sess_')
 
-" 登记表持久化：Registry 含 known 条目；文件存在且可读回
-let s:reg = agent_shell#sessions#Registry()
+" 登记表持久化：文件含 known 条目。
+" isolate-registry-by-cwd 的语义变更：known 是经带参 load 恢复的，条目的 cwd 是
+" mock 列表里的 /tmp（会话的原始目录）——不在「当前目录可见」的范围内。所以
+" 「登记持久化」改为直接读文件断言；Registry() 另有一条断言它按目录过滤
 let s:reg_ok = 0
-for e in s:reg
+for e in json_decode(readfile('/tmp/agent_shell_test_registry.json')[0])
   if e.sessionId ==# 'sess_mock_known'
     let s:reg_ok = 1
     break
   endif
 endfor
 call s:Check('sess_registry_has_known', s:reg_ok)
+let s:reg_leak = 0
+for e in agent_shell#sessions#Registry()
+  if e.sessionId ==# 'sess_mock_known'
+    let s:reg_leak = 1
+    break
+  endif
+endfor
+call s:Check('sess_registry_scoped_to_cwd', s:reg_leak == 0)
 call s:Check('sess_registry_file', filereadable('/tmp/agent_shell_test_registry.json')
       \ && join(readfile('/tmp/agent_shell_test_registry.json'), '') =~# 'sess_mock_known')
 
 " C-3：自动启动链端到端——登记一条可载条目 → Stop → 无参 load →
 " 自动按 preset 启动 + 握手 + load 成功
-call agent_shell#sessions#Register('mock', 'sess_mock_known', '自动启动链测试', '/tmp')
+" 夹具用 getcwd()：无参恢复取的是「当前目录」的最近一条（isolate-registry-by-cwd）
+call agent_shell#sessions#Register('mock', 'sess_mock_known', '自动启动链测试', getcwd())
 AgentStop
 AgentSessionLoad
 " 等待锚点用本轮独有 title（历史 chat 已含'已恢复 mock 会话'，旧锚会假 break）
@@ -488,7 +502,7 @@ call s:Check('sess_auto_start_chain',
       \ && agent_shell#session#SessionId() ==# 'sess_mock_known')
 
 " C-3b：preset 失效——登记指向不存在的 preset → 提示 + 不发 load
-call agent_shell#sessions#Register('ghost-preset', 'sess_x', '幽灵', '/tmp')
+call agent_shell#sessions#Register('ghost-preset', 'sess_x', '幽灵', getcwd())
 AgentStop
 AgentSessionLoad
 let s:chat_all = join(getbufline(bufnr('agent-shell-chat'), 1, '$'), "\n")
@@ -769,14 +783,28 @@ while localtime() < s:deadline
 endwhile
 let g:agent_shell_queue_max = 5
 
-" 登记表损坏重置（B5：M3 余项）
+" 登记表损坏：警告一次、文件保持原样（B5：M3 余项）
+" isolate-registry-by-cwd 评审 B4：此前这条是**空真**——旧 ResetForTest() 置
+" registry_loaded = true 后从没读过损坏文件，匹配的「登记表为空」是更早的日志。
+" 现在读路径每次读盘：损坏 → 警告一次、按空表处理、**不覆写文件**
 call writefile(['{corrupted json!!'], '/tmp/agent_shell_corrupt_reg.json')
 let g:agent_shell_registry_path = '/tmp/agent_shell_corrupt_reg.json'
 call agent_shell#sessions#ResetForTest()
+" 基线用**分隔线的行号**，区段取 lines[base : sep-1]——新内容插在分隔线之前，
+" 用 buffer 总行数当基线取不到它（0-based 索引；从 base 开始，不是 base+1）
+let s:base_corrupt = index(getbufline(bufnr('agent-shell-chat'), 1, '$'), '── input ──')
+" 无参 load 会读盘两次（Latest() + 空提示的判别）——只该警告一次
 AgentSessionLoad
-let s:chat_all = join(getbufline(bufnr('agent-shell-chat'), 1, '$'), "\n")
-call s:Check('registry_corrupt_reset',
-      \ s:chat_all =~# '登记表为空')
+call agent_shell#sessions#Latest()
+let s:c_lines = getbufline(bufnr('agent-shell-chat'), 1, '$')
+let s:c_sep = index(s:c_lines, '── input ──')
+let s:chat_new = join(s:c_lines[s:base_corrupt : s:c_sep - 1], "\n")
+call s:Check('registry_corrupt_warned',
+      \ len(filter(split(s:chat_new, "\n"), 'stridx(v:val, "登记表读取失败") >= 0')) == 1)
+call s:Check('registry_corrupt_file_kept',
+      \ readfile('/tmp/agent_shell_corrupt_reg.json') ==# ['{corrupted json!!'])
+call s:Check('registry_corrupt_treated_empty',
+      \ len(filter(split(s:chat_new, "\n"), 'stridx(v:val, "登记表为空") >= 0')) == 1)
 " 恢复隔离路径
 let g:agent_shell_registry_path = '/tmp/agent_shell_test_registry.json'
 call agent_shell#sessions#ResetForTest()

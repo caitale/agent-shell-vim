@@ -1,9 +1,13 @@
 vim9script
-# sessions.vim — 会话登记表（LRU 持久化）与列表状态
+# sessions.vim — 会话登记表（按工作目录隔离、LRU 持久化）与列表状态
 #
-# 设计（add-session-management design D1/D3/D5）：
-#   registry: {preset, sessionId, title, cwd, lastUsed}，cap 20 LRU
+# 设计（isolate-registry-by-cwd design D1–D6）：
+#   条目 {preset, sessionId, title, cwd, lastUsed}；cwd 是会话的原始目录，也是它的归属键
 #   存储 ~/.cache/agent-shell-vim/sessions.json（g:agent_shell_registry_path 可覆盖）
+#   **无内存副本**：唯一的写入口 WriteRegistry(Mutate)——读盘 → Mutate(完整列表) → 写回；
+#   读（Latest / Registry）也直接读盘。多个 Vim 并发写时只动自己那一桶，其余原样保留。
+#   （此前的「进程内读一次 + 整份覆盖」让后写的 Vim 抹掉先写的——2026-12-13 实测复现）
+#   每目录 LRU cap 20；cwd 为空的条目在「公共区」，所有目录可见、不占 cap 名额
 #   list_entries: 最近一次 session/list 结果（序号选择的依据）
 # 依赖：sessions → session（RPC）+ render（渲染）；session 握手/load 成功后回调
 # Register（session → sessions 单向边；render 不依赖本模块）。
@@ -11,12 +15,23 @@ vim9script
 import autoload './session.vim'
 import autoload './render.vim'
 
-var registry: list<dict<any>> = []
-var registry_loaded = false
 var list_entries: list<dict<any>> = []
 const REG_CAP = 20
+# 损坏文件「只警告一次」：记下已警告过的路径（去掉「只读一次」的缓存后靠它保证）
+var corrupt_warned_path = ''
 
-# ---------- 登记表 ----------
+# ---------- 归属键 ----------
+
+# 空 / 非 string → ''（公共区）；否则展开成绝对路径并去掉尾部斜杠。
+# 三个实测坑（design D1）：fnamemodify('', ':p') 返回**当前目录**（所以先判空）；
+# ':p' **不统一尾斜杠**（所以要 substitute）；'/' 会被 substitute 成空（所以特判）
+def CwdKey(cwd: any): string
+  if type(cwd) != v:t_string || cwd ==# ''
+    return ''
+  endif
+  var p = fnamemodify(cwd, ':p')
+  return p ==# '/' ? '/' : substitute(p, '/\+$', '', '')
+enddef
 
 def RegPath(): string
   if exists('g:agent_shell_registry_path') && type(g:agent_shell_registry_path) == v:t_string && g:agent_shell_registry_path !=# ''
@@ -25,82 +40,122 @@ def RegPath(): string
   return expand('~/.cache/agent-shell-vim/sessions.json')
 enddef
 
-def LoadRegistry()
-  if registry_loaded
-    return
+# ---------- 读 ----------
+
+# 每次都读盘。文件不存在 / 解析失败 → []。**读路径不覆写损坏文件**——
+# 另一个 Vim 可能正在写，把它当损坏、用空表覆写会把全表清空。
+# 解析失败只在「同一路径首次」警告（corrupt_warned_path），成功一次后复位。
+# return 必须在 try 内：文件是 "[123]" 这种非 dict 数组时，返回类型检查处会抛 E1012
+def ReadRegistryFile(path: string): list<dict<any>>
+  var out: list<dict<any>> = []
+  if !filereadable(path)
+    return out
   endif
-  registry_loaded = true
-  registry = []
   try
-    var path = RegPath()
-    if filereadable(path)
-      var raw = readfile(path)->get(0, '')
-      if raw !=# ''
-        var parsed = json_decode(raw)
-        if type(parsed) == v:t_list
-          registry = parsed
-        endif
-      endif
+    var raw = readfile(path)->get(0, '')
+    if raw ==# ''
+      corrupt_warned_path = ''
+      return out
     endif
+    var parsed = json_decode(raw)
+    if type(parsed) != v:t_list
+      throw 'registry: not a list'
+    endif
+    # 只接受 dict 元素（手工编辑过的文件可能有别的）
+    for e in parsed
+      if type(e) == v:t_dict
+        add(out, e)
+      endif
+    endfor
+    corrupt_warned_path = ''
+    return out
   catch
-    # 损坏 → 重置为空表（design：警告一次）
-    registry = []
-    render.Log('SESS', '登记表读取失败已重置：' .. v:exception)
+    if path !=# corrupt_warned_path
+      corrupt_warned_path = path
+      render.Log('SESS', '登记表读取失败（文件保持原样）：' .. v:exception)
+    endif
+    return out
   endtry
 enddef
 
-def SaveRegistry()
+# 当前目录可见的条目：自己的目录在前，公共区在后。**不依赖磁盘上的顺序**——
+# 别的 Vim 写盘后的顺序不可控，显式分两步（design D5）
+def VisibleEntries(on_disk: list<dict<any>>): list<dict<any>>
+  var mine_key = CwdKey(getcwd())
+  var mine = mine_key ==# '' ? []
+        \ : filter(copy(on_disk), (_, e) => CwdKey(e->get('cwd', '')) ==# mine_key)
+  var shared = filter(copy(on_disk), (_, e) => CwdKey(e->get('cwd', '')) ==# '')
+  return mine + shared
+enddef
+
+# ---------- 写：唯一的入口 ----------
+
+def WriteRegistry(Mutate: func(list<dict<any>>): list<dict<any>>)
+  var path = RegPath()
+  var next = Mutate(ReadRegistryFile(path))
   try
-    var path = RegPath()
     mkdir(fnamemodify(path, ':h'), 'p')
-    writefile([json_encode(registry)], path)
+    writefile([json_encode(next)], path)
   catch
-    # 不可写 → 静默降级为内存登记（design Risks）
+    # 无内存副本后写失败就是没存上——不再静默（下一次读看不到这次的登记）
+    render.Log('SESS', '登记表写入失败：' .. v:exception)
   endtry
 enddef
 
-export def Register(preset: string, sessionId: string, title: string, cwd: string = '')
-  LoadRegistry()
-  # 去重更新（同 sessionId 刷新）
-  registry = filter(copy(registry), (i: number, e: dict<any>) => e['sessionId'] !=# sessionId)
-  insert(registry, {
-    preset: preset,
-    sessionId: sessionId,
-    title: title,
-    cwd: cwd,
-    lastUsed: strftime('%Y-%m-%dT%H:%M:%S'),
-  }, 0)
-  # LRU cap
-  if len(registry) > REG_CAP
-    registry = slice(registry, 0, REG_CAP)
-  endif
-  SaveRegistry()
+# 「只动 target 这一桶」的拆分——只有 Register 用（RemoveEntry 按 sessionId 跨桶删）
+def Split(on_disk: list<dict<any>>, target: string): list<list<dict<any>>>
+  var bucket = filter(copy(on_disk), (_, e) => CwdKey(e->get('cwd', '')) ==# target)
+  var rest = filter(copy(on_disk), (_, e) => CwdKey(e->get('cwd', '')) !=# target)
+  return [bucket, rest]
 enddef
 
-# 测试隔离入口：重置内存登记表（生产代码勿用）
+# ---------- 登记 / 清理 / 查询 ----------
+
+# cwd 是会话的原始目录（不是「谁登记的」）：在 X 恢复了 Y 的会话，它仍属于 Y。
+# 去重只在目标桶内（桶内唯一，不是全局唯一）。目录桶裁 REG_CAP；公共区不裁。
+export def Register(preset: string, sessionId: string, title: string, cwd: any = '')
+  var target = CwdKey(cwd)
+  WriteRegistry((on_disk: list<dict<any>>): list<dict<any>> => {
+    var [bucket, rest] = Split(on_disk, target)
+    var kept = filter(copy(bucket), (_, e) => e->get('sessionId', '') !=# sessionId)
+    # dict 必须写在一行：块 lambda（=> { … }）体内的**跨行** dict 字面量会炸
+    # E723 Missing end of Dictionary——行尾的「{」被优先解析成块的开始。对照实验
+    # 实证（2026-12-13）：var entry = { 换行、方括号键都一样炸，只有单行不炸
+    var entry = {preset: preset, sessionId: sessionId, title: title, cwd: target, lastUsed: strftime('%Y-%m-%dT%H:%M:%S')}
+    insert(kept, entry, 0)
+    if target !=# ''
+      kept = slice(kept, 0, REG_CAP)
+      # 迁移：条目进了目录桶，公共区里同 sessionId 的旧条目删掉（design D4）
+      rest = filter(rest, (_, e) => !(CwdKey(e->get('cwd', '')) ==# ''
+        && e->get('sessionId', '') ==# sessionId))
+    endif
+    return kept + rest
+  })
+enddef
+
+# 测试隔离入口（生产代码勿用）：只清内存里的「已警告路径」，不碰任何文件
 export def ResetForTest()
-  registry = []
-  registry_loaded = true
+  corrupt_warned_path = ''
 enddef
 
+# 当前目录可见的条目（自己的目录在前，公共区在后）——仅测试在用
 export def Registry(): list<dict<any>>
-  LoadRegistry()
-  return copy(registry)
+  return VisibleEntries(ReadRegistryFile(RegPath()))
 enddef
 
+# 按 sessionId 跨桶删：清理的是「这个会话失效了」，对所有目录都失效。
+# 有变化才写——空操作不写盘，文件损坏时也不会被空表覆写
 export def RemoveEntry(sessionId: string)
-  LoadRegistry()
-  var before = len(registry)
-  registry = filter(registry, (i: number, e: dict<any>) => e['sessionId'] !=# sessionId)
-  if len(registry) < before
-    SaveRegistry()
-  endif
+  WriteRegistry((on_disk: list<dict<any>>): list<dict<any>> => {
+    var kept = filter(copy(on_disk), (_, e) => e->get('sessionId', '') !=# sessionId)
+    return len(kept) < len(on_disk) ? kept : on_disk
+  })
 enddef
 
-# 最近一条登记（无参 load 的目标）
+# 无参恢复的目标：当前目录的最近一条；没有则公共区的最近一条
 export def Latest(): dict<any>
-  LoadRegistry()
-  return empty(registry) ? {} : copy(registry[0])
+  var visible = VisibleEntries(ReadRegistryFile(RegPath()))
+  return empty(visible) ? {} : copy(visible[0])
 enddef
 
 # ---------- 列表状态与渲染 ----------
@@ -197,7 +252,13 @@ export def LoadLatest()
   endif
   var entry = Latest()
   if empty(entry)
-    render.Log('SESS', '登记表为空，无可恢复会话；用 :AgentSessionList 从 agent 历史选择')
+    # 区分两种「没有」（isolate-registry-by-cwd design D5）：登记表完全没有条目，
+    # 还是只有别的目录的。后者要说清楚——用户的会话可能都在，只是不在这个目录
+    if empty(ReadRegistryFile(RegPath()))
+      render.Log('SESS', '登记表为空，无可恢复会话；用 :AgentSessionList 从 agent 历史选择')
+    else
+      render.Log('SESS', $'当前目录没有登记的会话（{CwdKey(getcwd())}）；用 :AgentSessionLoad <序号> 选其他目录的，或 :AgentSessionList')
+    endif
     return
   endif
   if session.Running()

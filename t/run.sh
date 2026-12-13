@@ -6,6 +6,9 @@ cd "$(dirname "$0")/.."   # 仓库根
 
 echo "== agent-shell test (vim: $(vim --version | head -1 | cut -d' ' -f-2)) =="
 rm -f /tmp/agent_shell_test_result.txt
+# 清各测试的登记表文件（isolate-registry-by-cwd）：登记表现在每次都读盘，
+# 两连跑的第二轮会读到上一轮的残留。命名有规律，通配即可
+rm -f /tmp/as_*_reg.json /tmp/agent_shell_*reg*.json
 vim -Nu NONE -n -es -S t/test_protocol_session.vim -c 'qa!' || true
 # M3：MOCK_SESS_MODE 子进程场景（empty/paged 各一个 vim 进程）
 for MODE in empty paged; do
@@ -59,6 +62,11 @@ cat /tmp/as_stream_nl_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
 # 待发区高度变化后流式块 / 工具块的行号锚同步（fix-busy-and-ctx-anchors B）
 vim -Nu NONE -n -es -S t/test_ctx_stream_anchor.vim -c 'qa!' || true
 cat /tmp/as_ctx_anchor_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+# 登记表按工作目录隔离（isolate-registry-by-cwd）：单进程的并发矩阵 + 双 Vim 进程 E2E
+vim -Nu NONE -n -es -S t/test_registry_cwd.vim -c 'qa!' || true
+cat /tmp/as_regcwd_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+vim -Nu NONE -n -es -S t/test_registry_concurrent.vim -c 'qa!' || true
+cat /tmp/as_regconc_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
 # 切换会话：id 回退请求 + 回放抑制（fix-session-switch ①③）——按 case 分子进程，
 # MOCK_LOAD_* 在子进程启动时读取。格式 "case|ENV=.. ENV=.."。
 # autoload 那条**不要**设 MOCK_LOAD_TIMEOUT：它要 load 正常响应才能钉住

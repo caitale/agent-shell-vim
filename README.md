@@ -184,7 +184,7 @@ preset 可显式声明：`{'cmd': [...], 'steering': 'native'|'queued'|'none'}`�
 
 切换在同一 agent 进程内完成（`session/load` / `session/new`），不重启进程。切换后聊天窗只加一行「已恢复会话」——agent 处理加载请求时会重推整段历史，这些回放不再重复显示；agent 侧的上下文是完整的，只是客户端不重显示。轮次进行中不能切换（提示稍后再试）。加载响应迟迟不来时，3 秒后结束回放抑制（`g:agent_shell_replay_timeout` 可调）。
 
-会话登记表持久化在 `~/.cache/agent-shell-vim/sessions.json`（`g:agent_shell_registry_path` 可改）：记录 preset/sessionId/标题，LRU 20 条。失效条目在 load 失败时自动清除。
+会话登记表持久化在 `~/.cache/agent-shell-vim/sessions.json`（`g:agent_shell_registry_path` 可改）：记录 preset/sessionId/标题/目录，**按工作目录隔离**（每个目录 LRU 20 条）。多个 Vim 并发使用时互不覆盖——每次写入只动自己目录的条目。无参 `:AgentSessionLoad` 恢复的是**当前工作目录**最近的一条；当前目录没有登记的会话时，提示里会说清楚（别的目录的会话用 `:AgentSessionList` 找）。失效条目在 load 失败时自动清除。
 
 历史区请勿手改（行以 `[` 开头受发送防线保护，改了只影响显示不影响协议）。
 
@@ -241,7 +241,7 @@ let g:agent_shell_agents = {
 | `g:agent_shell_highlight` | 消息类型高亮开关 | 1 |
 | `g:agent_shell_diff_auto` | edit 完成自动打开 vimdiff 审查 | 0 |
 | `g:agent_shell_diff_chain` | 审查完自动跳下一待审查项 | 0 |
-| `g:agent_shell_registry_path` | 会话登记表路径 | `~/.cache/…/sessions.json` |
+| `g:agent_shell_registry_path` | 会话登记表路径（按工作目录隔离，多 Vim 共用） | `~/.cache/…/sessions.json` |
 | `g:agent_shell_queue_max` | prompt 队列上限 | 5 |
 | `g:agent_shell_no_tab_map` | 不注册输入区 Tab 补全映射 | 0 |
 | `g:agent_shell_cancel_timeout` | 取消超时毫秒（超时后提示可重试/强制停止） | 8000 |
@@ -253,7 +253,7 @@ UI 说明：轮次进行中聊天窗口状态行显示旋转 busy 指示；工�
 ## 测试
 
 ```sh
-./t/run.sh        # headless 全链路（367 断言，零 token）
+./t/run.sh        # headless 全链路（396 断言，零 token）
 
 traffic 回放（M5-b）：`t/replay/` 里的真实流量样本（claude/pi 录制）经 `:AgentReplay <file>` 回放驱动全解析链——mock 夹具验证"契约被正确建模"，回放验证"契约本身没被误读"（两者互补）。录制指南见 `t/replay/README.md`。
 # 真实 agent 冒烟（手动，耗 token）：
@@ -266,7 +266,7 @@ CI：GitHub Actions，Vim 9.1/9.2 矩阵（`.github/workflows/test.yml`）。
 
 **已交付**：M0 骨架 → M1 聊天 UI 基线 → M2 改动审查（vimdiff）→ M3 会话管理 → M4 生产力（补全/队列/成本/模式/图片）→ M5-a steering 中途转向 + M5-b traffic 回放 → **v0.2.0 真实试用驱动打磨**（流式拼接渲染 / 视图滚动跟随 / vim9 vimrc 兼容 / stderr 分级 / :AgentPick）→ **v0.3.0 轮次取消 + 上下文注入**（对拍 agentic.nvim 补齐的交互缺口：`<C-c>` 取消、文件/选区/诊断一键入上下文、待发附件可视管理）→ **v0.3.1 用户消息本地回显**（修复真实 agent 下自己发的消息不显示）→ **v0.4.0 切换会话修复**（pi 上切换生效、不再重播历史、多行消息不再掉进输入区）→ **v0.4.1 稳定性修复**（轮次进行中请求失败不再误清轮次状态；增删待发附件后流式输出与工具块不再写错行）。
 
-**Backlog**（按用户反馈优先）：并行多会话（多个会话同时跑、随时看进度——需把插件从单 agent 重构为多 agent；此前记的「切换不停轮次」描述有误：切换本就在同一进程内完成、不重启 agent，已随切换会话修复一并验证）、编辑器↔终端互通、popup 预览、图片预览。详见 `research/competitive-analysis/`。
+**Backlog**（按用户反馈优先）：并行多会话（**搁置，待选路线**——三个选项：只在安全点切换 / 切走时后台轮次静默 / 真正按会话隔离轮次状态；后者需把 busy、权限、队列、取消、转向等全部按会话重构，是真正的多 agent 重构。两桥的 update 都带正确 sessionId，前提已实证；但真实桥在 load 另一会话时是否让旧轮次继续跑，尚未受控验证；此前记的「切换不停轮次」描述有误：切换本就在同一进程内完成、不重启 agent，已随切换会话修复一并验证）、编辑器↔终端互通、popup 预览、图片预览。详见 `research/competitive-analysis/`。
 
 ## 目录
 

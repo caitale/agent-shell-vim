@@ -216,7 +216,7 @@ elseif s:case ==# 'autoload'
   " 立刻关掉，自动恢复链的抑制 100% 失效。现在它是普通更新，不是开关。
   " 构造：登记一个会话 → AgentStop → 无参 :AgentSessionLoad 触发自动启动
   " （MOCK_LOAD_SHAPE=pi MOCK_LOAD_REPLAY=full：登记会话的回放带 HIST-REPLAY-）
-  call agent_shell#sessions#Register('mock', 'sess_mock_known', '自动恢复链测试', '/tmp')
+  call agent_shell#sessions#Register('mock', 'sess_mock_known', '自动恢复链测试', getcwd())  " 无参恢复取当前目录的最近一条（isolate-registry-by-cwd）
   AgentStop
   let s:cmd_before = 0
   AgentSessionLoad
