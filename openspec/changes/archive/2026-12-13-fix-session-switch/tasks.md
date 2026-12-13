@@ -72,9 +72,10 @@
 
 ## 7. 文档、verify 与归档
 
-- [ ] 7.1 README：配置项表补 `g:agent_shell_replay_timeout`；会话管理一节说明「切换后不重显示历史（agent 侧上下文完整）」
+- [x] 7.1 README：配置项表补 `g:agent_shell_replay_timeout`；会话管理一节说明「切换后不重显示历史（agent 侧上下文完整）」
 - [x] 7.2 openspec validate + verify（三维；重点核对 6.1 声明的每条断言名都存在于结果文件）→ archive → 合并 spec delta（session-management MODIFIED、chat-ui 两条 MODIFIED、acp-session MODIFIED）
-- [ ] 7.3 真机复测（`t/probe_real_load.vim`，claude + pi）：**pi 的 `load_restores_context` 要在修复后真正通过**（锚在 load 之后新增区段内、不跨行匹配——上次是历史回放造成的假通过）；两桥切换后聊天窗无回放、分隔线完好
-- [ ] 7.4 **真机确认抑制名单**（design Risks）：load 一个**含工具调用**的会话，看回放里是否出现 `tool_call`、是否被正确抑制、`diff` 队列有没有被历史编辑污染
-- [ ] 7.5 更正 Backlog：README 与备忘里「后台保活多会话（切换不停轮次）」的描述是错的——切换本就不重启进程。补记评审 W6 发现的两个独立缺陷（`ContextChanged` 与流式块的摩擦、`id_set_mode` 错误分支缺 `return`）
-- [ ] 7.6 提交 → push → CI 绿（按 headSha 核对 run）。**不要把工作区里 openspec 工具链的自我迁移（`.pi/` → `.agents/`、`config.yaml` 的 `skillsScope`）混进这次提交**——那是 12-12 晚上工具自己动的，与本 change 无关，单独处理
+- [x] 7.3 真机复测（`t/probe_real_load.vim`，claude + pi）：**pi 的 `load_restores_context` 要在修复后真正通过**（锚在 load 之后新增区段内、不跨行匹配——上次是历史回放造成的假通过）；两桥切换后聊天窗无回放、分隔线完好
+- [ ] **（未完全覆盖）真机确认抑制名单**（design Risks）：load 一个**含工具调用**的会话，看回放里是否出现 `tool_call`、是否被正确抑制、`diff` 队列有没有被历史编辑污染。
+  - 2026-12-13 复测：四次会话都是纯问答，回放里实际见到的是 user/agent_message_chunk + **agent_thought_chunk**（claude，已被正确抑制）；`tool_call` / `tool_call_update` / `plan` 三种**仍未实证**——需要一个真调过工具的会话才能验
+- [x] 7.5 更正 Backlog：README 与备忘里「后台保活多会话（切换不停轮次）」的描述是错的——切换本就不重启进程。补记评审 W6 发现的两个独立缺陷（`ContextChanged` 与流式块的摩擦、`id_set_mode` 错误分支缺 `return`）
+- [x] 7.6 提交 → push → CI 绿（按 headSha 核对 run）。**不要把工作区里 openspec 工具链的自我迁移（`.pi/` → `.agents/`、`config.yaml` 的 `skillsScope`）混进这次提交**——那是 12-12 晚上工具自己动的，与本 change 无关，单独处理
