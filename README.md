@@ -191,6 +191,26 @@ preset 可显式声明：`{'cmd': [...], 'steering': 'native'|'queued'|'none'}`�
 
 历史区请勿手改（行以 `[` 开头受发送防线保护，改了只影响显示不影响协议）。
 
+### 与终端里的 agent 互通会话
+
+会话是 agent 自己存的，插件和终端里的 CLI 读的是同一份。**终端里聊到一半，可以在 Vim 里接着聊；反过来也行**（claude 与 pi 双向均已真机验证）。
+
+**终端 → Vim**：
+
+```vim
+:AgentSessionList       " 终端里开的会话也在列表里（标题是首条消息）
+:AgentSessionLoad 3     " 恢复它，接着聊
+```
+
+**Vim → 终端**：`:AgentSessionCurrent` 查看当前会话 id，然后在同一目录下：
+
+```sh
+claude --resume <session-id>
+pi --session <session-id>
+```
+
+两桥的列表范围不同：claude 的列表跨所有目录、按时间混排；pi 只列**当前目录**的会话——在别的目录终端里开的会话，要先 `:cd` 过去才列得到。
+
 ## 内置 preset
 
 | preset | 启动命令 | 凭证 | 说明 |
