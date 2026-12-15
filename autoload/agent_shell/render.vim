@@ -526,8 +526,8 @@ def SetupWindow(win: number)
   # buffer-local 按键：normal+insert 的 <CR>（design W5），y/n 权限
   win_execute(wid, 'nnoremap <buffer> <CR> <ScriptCmd>agent_shell#render#SendInput()<CR>')
   win_execute(wid, 'inoremap <buffer> <CR> <ScriptCmd>agent_shell#render#SendInput()<CR>')
-  win_execute(wid, 'nnoremap <buffer> y <ScriptCmd>agent_shell#session#PermAnswer(''allow_once'')<CR>')
-  win_execute(wid, 'nnoremap <buffer> n <ScriptCmd>agent_shell#session#PermAnswer(''reject_once'')<CR>')
+  win_execute(wid, 'nnoremap <buffer> y <ScriptCmd>agent_shell#session#PermAllow()<CR>')
+  win_execute(wid, 'nnoremap <buffer> n <ScriptCmd>agent_shell#session#PermReject()<CR>')
   win_execute(wid, 'nnoremap <buffer> d <ScriptCmd>agent_shell#diff#Review()<CR>')
   # M4 补全：completefunc（buffer-local，# 全局名）+ Tab 映射（W5 逃生口）
   win_execute(wid, 'setlocal completefunc=agent_shell#complete#Input')

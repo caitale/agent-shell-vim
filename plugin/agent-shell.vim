@@ -68,8 +68,8 @@ command! AgentDiffStatus call DiffStatusEcho()
 command! AgentStop call session.Stop()
 command! -nargs=? AgentOpen call render.Open(<q-args>)
 command! -nargs=1 AgentSend call session.SendPromptText(<q-args>)
-command! AgentPermAllow call session.PermAnswer('allow_once')
-command! AgentPermReject call session.PermAnswer('reject_once')
+command! AgentPermAllow call session.PermAllow()
+command! AgentPermReject call session.PermReject()
 command! AgentSessionList call sessions.ListSessions()
 # -bang（defer-switch-until-idle）：<bang> 展开成字面的 ! 或空串，**不能直接当实参**
 # （不带 ! 是 E119、带 ! 是 E15）——实测正确写法是 '<bang>' ==# '!' ? 1 : 0

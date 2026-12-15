@@ -224,15 +224,21 @@ class Agent:
             "prompt_id": prompt_id, "perm_id": perm_id, "text": text,
             "edit": "edit" in text.lower(),
         }
+        # fix-perm-option-id：对齐 claude-agent-acp 的真实形状
+        # （dist/permissions/options/shared.js）。**optionId 故意不等于 kind**，
+        # 只发 name 不发 text——此前夹具是 {optionId:"allow_once", kind:"allow_once", text:…}，
+        # 与插件写死的回发值一模一样，把「回发不存在的 optionId」从 v0.1.0 掩护到 v0.6.0
+        options = [
+            {"optionId": "allow-once", "name": "Yes", "kind": "allow_once"},
+            {"optionId": "reject", "name": "No", "kind": "reject_once"},
+        ]
+        self.perm_options = [dict(o) for o in options]
         send({
             "jsonrpc": "2.0", "id": perm_id,
             "method": "session/request_permission",
             "params": {
                 "sessionId": self.sid,
-                "options": [
-                    {"optionId": "allow_once", "kind": "allow_once", "text": "允许一次"},
-                    {"optionId": "reject_once", "kind": "reject_once", "text": "拒绝"},
-                ],
+                "options": options,
             },
         })
 
@@ -247,7 +253,20 @@ class Agent:
         if outcome.get("outcome") == "cancelled":
             respond(p["prompt_id"], {"stopReason": "cancelled"})
             return
-        approved = outcome.get("outcome") == "selected" and outcome.get("optionId") == "allow_once"
+        # fix-perm-option-id：按**自己发出去的选项**判断，不再按字面值 "allow_once"——
+        # 真实 agent 收到它没提供的 optionId 会报错，mock 也这么做
+        chosen = None
+        if outcome.get("outcome") == "selected":
+            oid = outcome.get("optionId")
+            offered = getattr(self, "perm_options", [])
+            chosen = next((o for o in offered if o.get("optionId") == oid), None)
+            if chosen is None:
+                sys.stderr.write("[mock] 收到不认识的 optionId: %r（本请求提供的: %s）\n"
+                                 % (oid, [o["optionId"] for o in offered]))
+                send({"jsonrpc": "2.0", "id": msg.get("id"),
+                      "error": {"code": -32602, "message": "unknown optionId: %s" % oid}})
+                return
+        approved = chosen is not None and str(chosen.get("kind", "")).startswith("allow")
         if not approved:
             self.chunk("agent_message_chunk", {"type": "text", "text": "（权限被拒绝，任务中止）"})
             respond(p["prompt_id"], {"stopReason": "refusal"})

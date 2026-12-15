@@ -16,7 +16,15 @@ import autoload './diff.vim'
 import autoload './sessions.vim'
 
 var session_id = ''
-var perm_id_pending = 0        # 挂起的权限请求 id（0 = 无）
+var perm_pending = false       # fix-perm-option-id：**是否**有挂起的权限请求——唯一的判据。
+                               # 不能用 id == 0 当「无」：claude-agent-acp 的权限请求 id 从 0 开始
+                               # （真机三次全是 "id": 0），JSON-RPC 也允许 0 / 负数 / 字符串 id
+var perm_id_pending: any = v:null   # 挂起请求的 id；无挂起时 v:null
+# fix-perm-option-id：挂起权限的各选项。语义在 kind（ACP 枚举 allow_once / allow_always /
+# reject_once / reject_always），optionId 是 agent 自定的不透明 id——答复必须回发请求里
+# 真实存在的 optionId，不能预设。两个列表下标对齐（同一个 opts 两次 mapnew）
+var perm_options: list<string> = []   # 各选项的 optionId（回发用）
+var perm_kinds: list<string> = []     # 各选项的 kind（找允许 / 拒绝类用）
 var busy = false               # 轮次进行中
 const ID_INITIALIZE = 1        # 握手 id 固定分段（历史兼容，分派已改语义 id）
 const ID_SESSION_NEW = 2
@@ -106,7 +114,14 @@ enddef
 # 只读查询挂起的权限请求 id（0 = 无）。测试等「权限请求已到达」用——
 # 发完立刻 AgentPermReject 会在 id 仍为 0 时执行，答复被丢弃、轮次永远挂着
 export def PendingPerm(): number
-  return perm_id_pending
+  if !perm_pending
+    return -1          # 对外：-1 = 无挂起（id 本身可以是 0，不能用 0 当哨兵）
+  endif
+  # id 的类型：规范允许 Number / String。对外统一给 number——Number 原样、String 转 number
+  if type(perm_id_pending) == v:t_number
+    return perm_id_pending
+  endif
+  return str2nr(string(perm_id_pending))
 enddef
 
 export def Title(): string
@@ -290,7 +305,7 @@ export def Stop()
   steer_mode = 'unknown'  # 进程级重置（add-steering design D1）
   steer_probe_fails = 0
   session_id = ''
-  perm_id_pending = 0
+  ClearPendingPerm()
   pending_load = {}
   loading_entry = {}
   # 停 agent：关回放抑制窗并停表，不留悬挂定时器（fix-session-switch D3 第 5 项）。
@@ -362,13 +377,13 @@ export def Cancel()
   endif
   cancelling = true
   # 挂起权限：规范 MUST——以 outcome=cancelled 答复（取消≠拒绝）
-  if perm_id_pending != 0
+  if perm_pending
     SendRaw({
       jsonrpc: '2.0',
       id: perm_id_pending,
       result: {outcome: {outcome: 'cancelled'}},
     })
-    perm_id_pending = 0
+    ClearPendingPerm()
     render.Log('PERM', '权限请求随取消一并撤销')
   endif
   render.Log('ACP', '已请求取消，等待 agent 停止…')
@@ -603,8 +618,56 @@ def DequeueFire(_: number)
   FirePrompt(item['blocks'], item->get('text', ''))
 enddef
 
+# 挂起权限的全部状态在此收口清理（fix-perm-option-id）：perm_id_pending 的 4 个清零点
+# 都走这里——只在 PermAnswer 里清新增的两个列表的话，Stop / Cancel / 轮次结束会残留上一轮的选项
+def ClearPendingPerm()
+  perm_pending = false
+  perm_id_pending = v:null
+  perm_options = []
+  perm_kinds = []
+enddef
+
+# 返回请求里第一个 kind 以 prefix 开头的选项的 optionId；没有 → ''
+# （用 stridx 做前缀匹配，不引入正则）
+export def FirstOptionKind(prefix: string): string
+  for i in range(len(perm_kinds))
+    if stridx(perm_kinds[i], prefix) == 0
+      return perm_options[i]
+    endif
+  endfor
+  return ''
+enddef
+
+# 「允许」：回发第一个允许类选项的真实 optionId。请求里没有允许类 → 提示且不发——
+# 不回退到任何预设值，那等于回发一个不存在的选项
+export def PermAllow()
+  if !perm_pending
+    render.Log('UI', '当前没有挂起的权限请求')
+    return
+  endif
+  var oid = FirstOptionKind('allow')
+  if oid ==# ''
+    render.Log('PERM', '请求里没有允许类选项，未发送')
+    return
+  endif
+  PermAnswer(oid)
+enddef
+
+export def PermReject()
+  if !perm_pending
+    render.Log('UI', '当前没有挂起的权限请求')
+    return
+  endif
+  var oid = FirstOptionKind('reject')
+  if oid ==# ''
+    render.Log('PERM', '请求里没有拒绝类选项，未发送')
+    return
+  endif
+  PermAnswer(oid)
+enddef
+
 export def PermAnswer(optionId: string)
-  if perm_id_pending == 0
+  if !perm_pending
     # spec：「无挂起请求时误触」——提示且不发消息
     render.Log('UI', '当前没有挂起的权限请求')
     return
@@ -615,7 +678,7 @@ export def PermAnswer(optionId: string)
     result: {outcome: {outcome: 'selected', optionId: optionId}},
   })
   render.Log('PERM', $'已答复：{optionId}')
-  perm_id_pending = 0
+  ClearPendingPerm()
 enddef
 
 # ---------- M3：list / load / new（sessions.vim 高层操作转发） ----------
@@ -893,7 +956,7 @@ def HandleResponse(msg: dict<any>)
     else
       render.Log('ACP', $'轮次结束 stopReason={stop}')
     endif
-    perm_id_pending = 0  # W-5：挂起轮结束（含 steer 注入）关权限残留窗口
+    ClearPendingPerm()  # W-5：挂起轮结束（含 steer 注入）关权限残留窗口
     steer_queued_ctx = false  # 轮次完成清 steer 语境
     BusyClear()
     return
@@ -1086,9 +1149,26 @@ enddef
 # ---------- 权限 ----------
 
 def HandlePermission(msg: dict<any>)
+  perm_pending = true
   perm_id_pending = msg['id']
   var opts = msg['params']->get('options', [])
-  var names = opts->mapnew((_: number, o: any) => o->get('text', o->get('optionId', '?')))
+  # 两个列表下标对齐：同一个 opts 两次 mapnew
+  perm_options = opts->mapnew((_: number, o: dict<any>): string => o->get('optionId', ''))
+  perm_kinds = opts->mapnew((_: number, o: dict<any>): string => o->get('kind', ''))
+  # 选项名的回退链 text → name → optionId：两个真实桥（claude-agent-acp / pi-acp）发 name，
+  # mock 发 text。**逐个判空**——get('text', 默认) 在键存在但值为空串时不回退
+  var names = opts->mapnew((_: number, o: dict<any>): string => {
+    var t = o->get('text', '')
+    if t !=# ''
+      return t
+    endif
+    var n = o->get('name', '')
+    if n !=# ''
+      return n
+    endif
+    return o->get('optionId', '?')
+  })
+  # 行文本是 27 处代码的锚（Agent 请求权限）——不改
   render.Log('PERM', 'Agent 请求权限 → y 允许 / n 拒绝  [' .. names->join(' | ') .. ']')
 enddef
 
