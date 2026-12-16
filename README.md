@@ -296,7 +296,7 @@ UI 说明：轮次进行中聊天窗口状态行显示旋转 busy 指示；工�
 
 **颜色的来源**（`g:agent_shell_colors`）：
 
-- `'builtin'`（默认）：插件自带配色。深色一套取自 Rosé Pine 色板，浅色一套是同色相加深；`cterm` 与 `gui` 都定义，256 色与真彩色终端均可读。它**不保证与你的代码高亮协调**——这是「不跟随主题」的固有代价。
+- `'builtin'`（默认）：插件自带配色。深色一套取自 Rosé Pine 色板，浅色一套是同色相加深；`cterm` 与 `gui` 都定义，256 色与真彩色终端均可读；深 / 浅按当前 `background` 选，随 `:colorscheme` 切换或重新打开聊天窗口时生效（单独 `:set background=` 不触发重选）。它**不保证与你的代码高亮协调**——这是「不跟随主题」的固有代价。
 - `'theme'`：链接到 Vim 的通用高亮组（`String` / `Comment` / `WarningMsg` …），具体色值由 colorscheme 决定——即 v0.7.0 的行为。注意有些主题下会撞色：Rosé Pine Moon 的 `WarningMsg` 与 `String` 同为金黄，权限请求就混在回答里。
 - `'none'`：不着色，全部默认色。
 - 取值非法（如 `0`、`'rainbow'`）按 `'builtin'` 处理并提示一次。切换 `:colorscheme` 后三档都会重新应用，不丢色。
@@ -306,7 +306,7 @@ UI 说明：轮次进行中聊天窗口状态行显示旋转 busy 指示；工�
 ## 测试
 
 ```sh
-./t/run.sh        # headless 全链路（544 断言，零 token）
+./t/run.sh        # headless 全链路（567 断言，零 token）
 
 traffic 回放（M5-b）：`t/replay/` 里的真实流量样本（claude/pi 录制）经 `:AgentReplay <file>` 回放驱动全解析链——mock 夹具验证"契约被正确建模"，回放验证"契约本身没被误读"（两者互补）。录制指南见 `t/replay/README.md`。
 # 真实 agent 冒烟（手动，耗 token）：
