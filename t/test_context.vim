@@ -212,10 +212,12 @@ let g:agent_shell_agents = {'mock': {'cmd': ['python3', 't/mock_agent.py'], 'ste
 " 等当前拒绝轮收尾后 agent 空闲；直接调 SteerText（preset 声明 none → 拒绝）
 AgentStop
 AgentStart
+" 等握手完成用状态锚（SessionId() 从空变非空——Stop() 会清它）：文本锚会被 buffer
+" 里上一轮的同名行污染（test_user_echo 的间歇红同根因，2026-12-16 实测）
 let s:d = localtime() + 5
 while localtime() < s:d
   sleep 50m
-  if s:Chat() =~# 'session 建立成功'
+  if agent_shell#session#Running() && agent_shell#session#SessionId() !=# ''
     break
   endif
 endwhile
