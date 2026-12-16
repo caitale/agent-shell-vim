@@ -951,6 +951,10 @@ def HandleResponse(msg: dict<any>)
     var stop = result['stopReason']
     # 先读 cancelling 定文案，再 BusyClear 清标志（顺序反了文案永远「轮次结束」）
     var was_cancelling = cancelling
+    # visual-hierarchy D3：轮次分隔线——调在两条文案之前，「已取消」与「结束」共用
+    # （取消也是一轮结束，且取消路径常是流式块还开着的那条）。只在 stopReason 分支加：
+    # SendRaw 失败 / prompt error 出口不是「一轮结束」
+    render.Separator()
     if was_cancelling || stop ==# 'cancelled'
       render.Log('ACP', $'轮次已取消 stopReason={stop}')
     else
@@ -1030,7 +1034,9 @@ def BusyClear()
     busy = false
     render.NotifyBusyChanged()
   endif
-  render.EndStream()  # 轮次结束收尾流式块（防跨轮次悬挂拼接）
+  # 轮次结束收尾流式块（防跨轮次悬挂拼接）+ 复位围栏状态（visual-hierarchy D6：
+  # in_code 跨流式块保留，只有轮次真正结束才清）
+  render.EndTurn()
   ClearCancelling()  # 轮次出口必经点——取消状态在此收口清理（design D1）
   # 清回显位（fix-user-echo design D3）：不清的话下一轮 agent 推回的用户消息
   # 会被误吞。真实桥不推所以察觉不到，会推的桥（mock）下一轮就丢回显
@@ -1116,7 +1122,8 @@ def ResetSessionState()
     render.Log('SESS', '待切换已清除')
     render.NotifyBusyChanged()
   endif
-  render.EndStream()  # 会话切换收尾流式块（防跨会话悬挂拼接）
+  # 会话切换收尾流式块（防跨会话悬挂拼接）+ 复位围栏状态（visual-hierarchy D6）
+  render.EndTurn()
   ClearCancelling()  # 会话切换也清取消状态（防御）
   # 清回显位（fix-user-echo design D3）——两个理由：
   # ① 会话切换不经过 BusyClear，新会话的历史回放不该被上一个会话的回显位吞掉

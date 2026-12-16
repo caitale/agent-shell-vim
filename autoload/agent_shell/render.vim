@@ -17,6 +17,33 @@ const BUFNAME = 'agent-shell-chat'
 const SEPARATOR = '── input ──'
 const FOLD_OPEN = '«as»'
 const FOLD_CLOSE = '«/as»'
+const TURN_SEP = '──────'          # 轮次分隔线（visual-hierarchy D3）
+const CODE_PREFIX = '│ '           # 围栏代码行的前缀（D6）
+
+# ---------- 日志级别表（visual-hierarchy D2）----------
+# 17 种级别 → 归层 → 链接的 Vim 语义高亮组。**跨模块**：DIFF 全在 diff.vim、RPLY 全在
+# replay.vim、SESS 一半在 sessions.vim；USE / PLAN / CMD 各有一处是本文件内部不带
+# render. 前缀的 Log()。数级别时别只扫 session.vim。
+# 它是 syntax 命令的唯一来源：SetupHighlight 的整行 match 与 AI region 的 end 清单
+# 都从这里生成——新加一种级别只改这里。
+# 不含 TOOL：真实文本是「▸ TOOL …」（RenderToolCall 经 LogLines 直写，不走 Log()），
+# 由 NON_LABEL_LINES 单独一条 match 处理。
+const LEVELS: dict<string> = {
+  ACP: 'Comment',    USE: 'Comment',    CMD: 'Comment',    LOG: 'Comment',
+  STEER: 'Special',  QUEUE: 'ModeMsg',  CTX: 'Todo',      IMG: 'ModeMsg',
+  MODE: 'ModeMsg',   RPLY: 'ModeMsg',   CFG: 'ModeMsg',   UI: 'ModeMsg',
+  PLAN: 'Statement',
+  ERR: 'ErrorMsg',   PERM: 'WarningMsg', DIFF: 'WarningMsg', SESS: 'Title',
+}
+
+# 「非标签开头」的行——AI region 必须在它们之前断开（D1 end 清单第 2-5 项）。
+# 与 LEVELS 紧挨着定义：两者拼起来就是 end 清单的全集。
+# **代码行「│ 」不在这里**——它是回答的一部分，走 AI region 的 contains=（D1 例外）。
+const NON_LABEL_LINES: list<string> = [
+  '[你]', '[你·STEER]', '[STEER]',
+  '▸ TOOL', FOLD_CLOSE,
+  SEPARATOR, TURN_SEP,
+]
 
 var input_lnum = 0          # 分隔线所在行（其下全部是输入区）
 var busy_timer = 0          # 0 = 无 timer
@@ -141,8 +168,25 @@ export def Update(upd: any)
     StreamChunk(upd->get('content', {})->get('text', ''))
   elseif st ==# 'plan'
     EndStream()
-    var first = upd->get('entries', [])->get(0, {})
-    Log('PLAN', $'{first->get("content", "")} ({first->get("status", "")})')
+    # visual-hierarchy D5：全部 entries 逐条渲染，每条一行。首行带 [PLAN]，其余行
+    # 缩进对齐（6 个空格 = "[PLAN] " 的宽度）。再次收到 plan 是追加，不原地改写旧行
+    var entries = upd->get('entries', [])
+    if type(entries) == v:t_list && len(entries) > 0
+      var rows: list<string> = []
+      for i in range(len(entries))
+        var e = entries[i]
+        if type(e) != v:t_dict
+          continue
+        endif
+        var mark = e->get('status', '') ==# 'completed' ? '✔'
+              \ : e->get('status', '') ==# 'in_progress' ? '▶' : '○'
+        var row = $'{mark} {e->get("content", "")}'
+        add(rows, i == 0 ? '[PLAN] ' .. row : '      ' .. row)
+      endfor
+      if len(rows) > 0
+        LogLines(rows)
+      endif
+    endif
   elseif st ==# 'tool_call'
     EndStream()
     RenderToolCall(upd)
@@ -165,6 +209,33 @@ export def Update(upd: any)
   endif
 enddef
 
+# 围栏代码块状态（visual-hierarchy D6）。**跨流式块保留**：EndStream() 不复位它们，
+# 只有 EndTurn()（轮次结束 / 会话切换）才清——围栏开着时被 usage / tool_call 打断，
+# 之后 agent 发来的闭合围栏才不会被当成开围栏（五审 M1，探针 t/probe_visual3d.vim）。
+var in_code = false      # 当前是否在 ``` 围栏内
+var code_pend = 0        # 等回填的流式块首行：1 = 这一块的首行带 "[AI] "（前缀要加在它之后）
+
+# 一行定型后判断（D6「回填」）：is_head = 该行是流式块首行（带 "[AI] " 前缀）。
+#   ① 剥掉行首 "[AI] " 再判断——agent 的回答常以代码块开头，首行是 "[AI] ```python"
+#   ② 以 ``` 开头 → 翻转 in_code，该行不加前缀
+#   ③ 否则若 in_code → 加代码前缀（首行加在 "[AI] " 之后，续行加在最前）
+def CodeJudge(lnum: number, is_head: bool)
+  var b = bufnr(BUFNAME)
+  if lnum <= 0
+    return
+  endif
+  var line = getbufline(b, lnum, lnum)[0]
+  var body = is_head ? strpart(line, strlen('[AI] ')) : line
+  if body =~# '^```'
+    in_code = !in_code
+    return
+  endif
+  if !in_code
+    return
+  endif
+  setbufline(b, lnum, is_head ? '[AI] ' .. CODE_PREFIX .. body : CODE_PREFIX .. line)
+enddef
+
 # 流式拼接渲染：首 chunk 开块，后续 chunk 拼接到流式行（遇 \n 起新行）
 def StreamChunk(text: string)
   if text ==# ''
@@ -174,6 +245,7 @@ def StreamChunk(text: string)
   if stream_lnum == 0
     LogLines([$'[AI] '])
     stream_lnum = input_lnum - 1
+    code_pend = 1
   endif
   # 行内增长（行数不变）不触发跟随滚动（design D2/W2：判定仅对行数变化事件）
   # 按 \n 分段：末段留在当前行，其余各成一行
@@ -184,6 +256,11 @@ def StreamChunk(text: string)
     if i == 0
       setbufline(b, stream_lnum, cur .. segs[0])
     else
+      # 这一行到此结束（后面跟着 \n）——定型，立刻判断围栏 / 回填（D6）。
+      # 回填的就是此刻的 stream_lnum 本身：segs[0] 结束时还没自增，segs[i>=1]
+      # 自增之后回填的也是 stream_lnum 本身。循环里不要用 -1。
+      CodeJudge(stream_lnum, code_pend == 1)
+      code_pend = 0
       # fix-session-switch ④：先自增，再插在「上一段所在的行」之后。
       # 此前写成 appendbufline(b, stream_lnum + i - 1, …) 又在下面自增——重复计数，
       # i>=2 时多算一格，续行落到分隔线之下（含 ≥2 个换行的 chunk 第三段起必掉）
@@ -235,9 +312,49 @@ def FollowTail(target: number)
   endif
 enddef
 
-# 流式块收尾（轮次结束/其他消息类型到达/会话切换时调用；幂等）
+# 流式块收尾（其他消息类型到达 / 会话切换 / 轮次结束时调用；幂等）。
+# visual-hierarchy D6：只收流式块，**不复位围栏状态**——in_code 跨块保留，打断后
+# agent 继续输出的闭合围栏才认得出来。轮次中间的 7 处调用（EchoUser / plan /
+# tool_call / commands / usage / 回放抑制 / Separator）都走这里。
 export def EndStream()
-  stream_lnum = 0
+  if stream_lnum != 0
+    # 末行悬空：回答不以 \n 结尾时，围栏内的最后一行永远等不到「下一个 chunk 带来
+    # 换行」去回填——这里补一次。只改那一行，不动 in_code
+    if in_code
+      CodeJudge(stream_lnum, code_pend == 1)
+    endif
+    stream_lnum = 0
+  endif
+  code_pend = 0
+enddef
+
+# 轮次结束 / 会话切换的收尾（五审 M1）：EndStream + 复位围栏状态。
+# 只在 session.vim 的 BusyClear() 与 ResetSessionState() 两处调用。
+export def EndTurn()
+  EndStream()
+  in_code = false
+enddef
+
+# 轮次分隔线（visual-hierarchy D3）：先收流式块再写线——不依赖「stopReason 之前
+# 一定有 usage_update 触发过 EndStream」（取消路径就不发 usage、流式块还开着）。
+# 调在 BusyClear() 之前；围栏状态随后由 BusyClear() → EndTurn() 清。
+export def Separator()
+  EndStream()
+  LogLines([TURN_SEP])
+enddef
+
+# 测试入口：级别表全集（visual_every_level_colored / visual_level_then_ai_no_leak 遍历用）
+export def LevelNames(): list<string>
+  return sort(keys(LEVELS))
+enddef
+
+# 测试入口：AI region 的 end 清单全集 = 级别表 + 非标签行
+export def BoundaryLines(): list<string>
+  var out: list<string> = []
+  for k in sort(keys(LEVELS))
+    add(out, '[' .. k .. ']')
+  endfor
+  return out + NON_LABEL_LINES
 enddef
 
 # ---------- [CTX] 待发上下文区（add-context-and-cancel design D6） ----------
@@ -540,41 +657,108 @@ def SetupWindow(win: number)
   # 轮次取消：仅 normal 态 <C-c>（design D10）——insert 态不映射（那是用户中断
   # 输入的习惯键）；inputlist 等交互 API 期间 <C-c> 走 Vim 原生中断，不受映射影响
   win_execute(wid, 'nnoremap <buffer> <C-c> <ScriptCmd>agent_shell#session#Cancel()<CR>')
+  # visual-hierarchy D4：折叠标记 conceal。与 g:agent_shell_highlight 同进同退——
+  # conceallevel=2 对窗口内所有带 conceal 的语法生效，不只对本插件的；关掉高亮
+  # = 用户明确说「别动显示」，那就连 conceal 一起别动（扫地僧四审 Q4）。
+  # 关掉时显式清回 0：窗口可能是上一轮开着高亮时留下的
+  if !exists('g:agent_shell_highlight') || g:agent_shell_highlight
+    win_execute(wid, 'setlocal conceallevel=2 concealcursor=n')
+  else
+    win_execute(wid, 'setlocal conceallevel=0')
+  endif
   SetupHighlight(win)
 enddef
 
-# ---------- 高亮（design D4） ----------
+# ---------- 高亮（design D4 → visual-hierarchy D1/D2/D4）----------
+
+# 把正则里的特殊字符转义（级别名、分隔线里的「─」「▸」是字面字符，「[」「/」要转义）
+def ReEsc(s: string): string
+  return escape(s, '^$.*[]~/\')
+enddef
+
+# AI region 的 end 模式：由 LEVELS + NON_LABEL_LINES 拼出，不手写。
+# 每个成员是「行首紧跟它」(\ze 零宽断言在行首)——region 在那一行之前结束。
+def AiEndPattern(): string
+  var parts: list<string> = []
+  for k in sort(keys(LEVELS))
+    add(parts, $'^\ze\[{k}\]')
+  endfor
+  for l in NON_LABEL_LINES
+    add(parts, $'^\ze{ReEsc(l)}')
+  endfor
+  return parts->join('\|')
+enddef
+
+# 清掉本插件在窗口里的全部语法项（按名逐个清——见 SetupHighlight 的说明）
+def ClearOwnSyntax(wid: number)
+  # win_execute 只能执行命令、不返回输出 → 经 buf 变量回读
+  win_execute(wid, 'call setbufvar(bufnr(), "as_synlist", execute("silent syntax list"))')
+  var names: list<string> = []
+  for l in split(getbufvar(bufnr(BUFNAME), 'as_synlist', ''), "\n")
+    var n = matchstr(l, '^AgentShell\w*')
+    if n !=# ''
+      add(names, n)
+    endif
+  endfor
+  setbufvar(bufnr(BUFNAME), 'as_synlist', '')
+  for n in names
+    win_execute(wid, $'syntax clear {n}')
+  endfor
+enddef
 
 def SetupHighlight(win: number)
-  if exists('g:agent_shell_highlight') && !g:agent_shell_highlight
-    return
-  endif
   if win == -1
     return  # 无窗口时跳过（syntax 需窗口上下文）
   endif
-  var hl: list<string> = [
-    'You  Identifier', 'Steer Special', 'AI   String', 'TOOL Special', 'PLAN Statement',
-    'PERM WarningMsg', 'ERR  ErrorMsg', 'USE  Comment', 'CMD  Comment',
-    'ACP  Comment', 'Sep  NonText', 'LOG  Comment', 'CTX  Todo',
-  ]
-  win_execute(win_getid(win), [
-    'syntax match AgentShellYou  "^\[你]"',
-    'syntax match AgentShellSteer "^\[你·STEER\]\|^\[STEER\]"',
-    'syntax match AgentShellAI   "^\[AI]"',
-    'syntax match AgentShellTOOL "^\[TOOL]"',
-    'syntax match AgentShellPLAN "^\[PLAN]"',
-    'syntax match AgentShellPERM "^\[PERM]"',
-    'syntax match AgentShellERR  "^\[ERR]"',
-    'syntax match AgentShellLOG  "^\[LOG]"',
-    'syntax match AgentShellUSE  "^\[USE]"',
-    'syntax match AgentShellCMD  "^\[CMD]"',
-    'syntax match AgentShellACP  "^\[ACP]"',
-    'syntax match AgentShellCTX  "^\[CTX]"',
-    $'syntax match AgentShellSep  "^{SEPARATOR}"',
-  ])
-  for h in hl
-    execute 'highlight default link AgentShell' .. h
+  var wid = win_getid(win)
+  # 必须先清：match 与 region 同名不互相替换、会并存——本组 AgentShellAI 从 match 改成了
+  # region，插件重载 / 不重启 Vim 就 :AgentOpen 时旧 match 已在窗口里。
+  # g:agent_shell_highlight = 0 时也要清：窗口里可能留着上一轮开着高亮时的定义。
+  # **`syntax clear AgentShell*` 是无效写法**（实现期实测，三轮评审都没抓到）：带通配符时
+  # Vim 把它当高亮组名找（:h :syn-clear——syntax clear {group} 清的是链接到该组的项），
+  # 我们的项链接到 String / Comment 等通用组，于是报 E28、一项都不清。
+  # 有效写法：从 syntax list 取出全部 AgentShell* 项名，逐个按名清（实测 25 → 0）
+  ClearOwnSyntax(wid)
+  if exists('g:agent_shell_highlight') && !g:agent_shell_highlight
+    return
+  endif
+  # ① 各级别整行 match（.* 吃到行尾）+ 非标签行
+  for k in sort(keys(LEVELS))
+    win_execute(wid, $'syntax match AgentShell{k} "^\[{k}\].*"')
   endfor
+  # [你·STEER] 是 EchoUser 直写的转向回显（不走 Log()）；[STEER] 本身是级别表里的 STEER
+  win_execute(wid, 'syntax match AgentShellYou "^\[你\].*\|^\[你·STEER\].*"')
+  # AgentShellTOOL 必须 contains=AgentShellFold：它的 match 从行首吃到行尾，会把摘要行
+  # 末尾的 «as» 一并抢走——Fold 定义在后也赢不了（实测读到 AgentShellTOOL）
+  win_execute(wid, $'syntax match AgentShellTOOL "^▸ TOOL.*" contains=AgentShellFold')
+  win_execute(wid, $'syntax match AgentShellSep "^{ReEsc(SEPARATOR)}$"')
+  win_execute(wid, $'syntax match AgentShellTurnSep "^{ReEsc(TURN_SEP)}$"')
+  # ② AI region：start 排除思考行（\@! 负向断言——不靠定义顺序），end 从级别表生成，
+  #    contains= 代码行 + 思考行。思考行 [AI] …（思考中）与回答首行同以 [AI] 开头，且
+  #    真实到达顺序下它落在上一个 region 的内部（思考行插在回答中间）——region 的优先级
+  #    高于 match，思考行不在 contains= 里会被整段回答色盖住（实现期实测）
+  win_execute(wid, $'syntax region AgentShellAI start=/^\[AI\]\%( …（思考中）\)\@!/ end=/{AiEndPattern()}/ contains=AgentShellCode,AgentShellThink')
+  # ③ 思考行 match（contained：只在 AI region 内生效——它永远在回答中间或紧邻回答）
+  win_execute(wid, 'syntax match AgentShellThink contained "^\[AI\] …（思考中）.*"')
+  # ④ 代码行两种形态：首行（[AI] + 前缀 + 正文）与续行（前缀在最前），contained 在 AI 里
+  win_execute(wid, 'syntax match AgentShellCode contained "^\[AI\] │ .*\|^│ .*"')
+  # 折叠标记 conceal（D4）
+  win_execute(wid, $'syntax match AgentShellFold "{FOLD_OPEN}\|{FOLD_CLOSE}" conceal')
+  # 从头同步：聊天 buffer 是追加式的小 buffer，默认的「从光标倒找同步点」在 -es / 无视区时
+  # 读不到后面区域的高亮（synID 返回 0）。fromstart 让每一行立即按最新 syntax 着色
+  win_execute(wid, 'syntax sync fromstart')
+  # 高亮组 → Vim 语义组（不硬编码色号）
+  for [k, grp] in items(LEVELS)
+    execute $'highlight default link AgentShell{k} {grp}'
+  endfor
+  execute 'highlight default link AgentShellYou Identifier'
+  execute 'highlight default link AgentShellTOOL Special'
+  execute 'highlight default link AgentShellSep NonText'
+  execute 'highlight default link AgentShellTurnSep NonText'
+  execute 'highlight default link AgentShellAI String'
+  execute 'highlight default link AgentShellThink Comment'
+  execute 'highlight default link AgentShellCode CursorLine'
+  execute 'highlight default link AgentShellFold NonText'
 enddef
 
 # ---------- busy（design D2；状态由 session 持有） ----------
