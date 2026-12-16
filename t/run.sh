@@ -102,6 +102,20 @@ for SMODE in preset_none new_turn err queued queued_reject; do
   MOCK_STEER=$SMODE vim -Nu NONE -n -es -S t/test_steer_modes.vim -c 'qa!' || true
   cat /tmp/as_steer_mode_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
 done
+# visual-hierarchy：语义着色 / 计划多行 / 代码块缩进（真实窗口，synID）
+vim -Nu NONE -n -es -S t/test_visual.vim -c 'qa!' || true
+cat /tmp/as_visual_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+# visual-hierarchy：轮次分隔——每个场景一个 vim 进程（环境变量在进程启动时定）
+for VCASE in normal sendfail; do
+  VISUAL_TURN_CASE=$VCASE vim -Nu NONE -n -es -S t/test_visual_turn.vim -c 'qa!' || true
+  cat /tmp/as_visual_turn_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+done
+MOCK_SLOW_TURN=30 VISUAL_TURN_CASE=cancel vim -Nu NONE -n -es -S t/test_visual_turn.vim -c 'qa!' || true
+cat /tmp/as_visual_turn_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+MOCK_SLOW_TURN=30 VISUAL_TURN_CASE=stop vim -Nu NONE -n -es -S t/test_visual_turn.vim -c 'qa!' || true
+cat /tmp/as_visual_turn_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
+MOCK_STEER=queued_reject VISUAL_TURN_CASE=error vim -Nu NONE -n -es -S t/test_visual_turn.vim -c 'qa!' || true
+cat /tmp/as_visual_turn_result.txt >> /tmp/agent_shell_test_result.txt 2>/dev/null
 echo "---- results ----"
 cat /tmp/agent_shell_test_result.txt
 if grep -q FAIL /tmp/agent_shell_test_result.txt; then

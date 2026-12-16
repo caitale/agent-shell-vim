@@ -135,10 +135,14 @@ call s:Check('echo_send_fail_keeps_attachments', len(agent_shell#session#Pending
 
 " ---- 6. 入队不回显；出队才回显 ----
 AgentStart
+" 等握手完成用**状态锚**（SessionId() 从空变非空——Stop() 会清它）：文本锚
+" 'session 建立成功' 会被 buffer 里上一轮的同名行污染，循环立刻跳出、握手其实
+" 还没完成，紧接着的 turn-a 撞上「会话尚未建立」发不出去（2026-12-16 实测：
+" 6 次里 3 次，CI 上也间歇红）。这条与 test_perm_option.vim:199 同款
 let s:d = localtime() + 5
 while localtime() < s:d
   sleep 50m
-  if s:Chat() =~# 'session 建立成功' && agent_shell#session#Running()
+  if agent_shell#session#Running() && agent_shell#session#SessionId() !=# ''
     break
   endif
 endwhile
