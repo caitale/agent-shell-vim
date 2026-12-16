@@ -31,6 +31,8 @@ vim9script
 #   g:agent_shell_right_width  right 布局宽度（默认 46）
 #   g:agent_shell_bottom_height bottom 布局高度（默认 12）
 #   g:agent_shell_highlight    非 0 启用消息类型高亮（默认开启，0 关闭）
+#   g:agent_shell_colors  语义着色的颜色来源：'builtin'（默认，插件自带深 / 浅两套配色）
+#                          | 'theme'（链接到 colorscheme 的通用高亮组）| 'none'（不着色）
 #   g:agent_shell_diff_auto    非 0 时 edit 完成自动打开 vimdiff 审查（默认 0）
 #   g:agent_shell_diff_chain   非 0 时审查完自动跳下一待审查项（默认 0）
 #   g:agent_shell_registry_path  会话登记表路径（默认 ~/.cache/agent-shell-vim/sessions.json）
@@ -38,6 +40,14 @@ vim9script
 #   g:agent_shell_no_tab_map    非 0 时不注册输入区 Tab 补全映射（completefunc 仍可用）
 #   g:agent_shell_cancel_timeout  取消超时毫秒（默认 8000；超时提示可重试/强制停止）
 #   g:agent_shell_context_max_bytes  单个上下文附件字节上限（默认 262144）
+#   g:agent_shell_replay_timeout  切换会话后等待加载响应的毫秒数（默认 3000）
+
+# :colorscheme 对高亮组是破坏性的（直接色值被清、非 default 链接被清、带 default 链接历史的
+# 组被还原）——builtin-colors design D3。聊天窗开着时三档都重做；augroup 防重载时重复注册
+augroup AgentShellColorScheme
+  autocmd!
+  autocmd ColorScheme * call agent_shell#render#OnColorScheme()
+augroup END
 
 # 踩坑规避（spike 实证）：命令定义一律 command! X call Func()，
 # 禁止 lambda 内联（静默 no-op）；命令名与函数名解耦（E117）。
