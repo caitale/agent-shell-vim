@@ -67,4 +67,4 @@
 
 - [x] 5.1 评审四轮收敛：首轮 5 Major / 8 Minor → 二审 2 Blocker / 3 Major / 6 Minor → 三审 3 Major / 4 Minor → 四审 0 Major / 4 Minor（Ready for approval）。全部对照 Vim 实测核实后落位
 - [x] 5.2 verify 三维（Completeness 17/14 余 3 为收尾；Correctness 15/15 场景有代码证据 + 具名通过断言、既有场景零丢失；Coherence design 17 条契约逐条对上代码）→ archive → chat-ui 真源 13→14 req、47→57 sc，全局 51/214
-- [ ] 5.3 提交（**`t/probe_cs.vim` 与 `t/probe_sticky.vim` 随 change 入库**——design D3 的实测依据；不进 `run.sh`）→ push → CI 绿（Vim 9.1 + 9.2）→ 合并。**发版与否另问**（minor，v0.8.0；说明须写明默认行为变更与 `'theme'` 回退方式）
+- [x] 5.3 已合并（PR #2，merge commit `e69dbfd`；CI Vim 9.1 + 9.2 双绿；探针 `probe_cs` / `probe_sticky` 随 change 入库）。提交（**`t/probe_cs.vim` 与 `t/probe_sticky.vim` 随 change 入库**——design D3 的实测依据；不进 `run.sh`）→ push → CI 绿（Vim 9.1 + 9.2）→ 合并。**发版与否另问**（minor，v0.8.0；说明须写明默认行为变更与 `'theme'` 回退方式）
