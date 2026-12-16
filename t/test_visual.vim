@@ -371,6 +371,169 @@ unlet g:agent_shell_highlight
 call s:Check('visual_highlight_off_no_syntax', s:WinOut('silent syntax list AgentShellAI') !~# 'AgentShellAI')
 call s:Check('visual_highlight_off_no_conceal', trim(s:WinOut('echo &l:conceallevel')) ==# '0')
 
+" ================= D. 配色来源（builtin-colors）=================
+" 取色值解析 execute('silent! highlight X') 的文本——不要用 synIDattr(…,'fg#')：
+" CI 形态（-Nu NONE -es，tgc 关）下它读到空串。
+" 两条隔离纪律：会留粘性位的用例用专用组（AgentShellCode）、放最后；
+" 涉及 :colorscheme 的用例按同一 &background 比较（colorscheme default 会把 bg 设回 light）。
+function! s:HlText(g) abort
+  return execute('silent! highlight ' . a:g)
+endfunction
+function! s:Guifg(g) abort
+  return get(matchlist(s:HlText(a:g), 'guifg=\(#\x\+\)'), 1, '')
+endfunction
+function! s:Ctermfg(g) abort
+  return get(matchlist(s:HlText(a:g), 'ctermfg=\(\d\+\)'), 1, '')
+endfunction
+function! s:LinksTo(g) abort
+  return get(matchlist(s:HlText(a:g), 'links to \(\w\+\)'), 1, '')
+endfunction
+function! s:IsCleared(g) abort
+  return s:HlText(a:g) =~# 'cleared' && s:LinksTo(a:g) ==# ''
+endfunction
+function! s:Distinct(vals) abort
+  let l:seen = {}
+  for v in a:vals
+    if v ==# '' || has_key(l:seen, v)
+      return 0
+    endif
+    let l:seen[v] = 1
+  endfor
+  return 1
+endfunction
+function! s:ColorsReset(mode) abort
+  " 复位到指定档位 + dark，重新开窗
+  if a:mode ==# ''
+    unlet! g:agent_shell_colors
+  else
+    let g:agent_shell_colors = a:mode
+  endif
+  set background=dark
+  call agent_shell#render#Open('right')
+  let s:wid = win_getid(bufwinnr(s:b))
+endfunction
+function! s:HintCount() abort
+  " 用 lambda 而不是字符串表达式：filter() 的字符串里引号套引号 + 中文，表现极隐蔽
+  return len(filter(getbufline(s:b, 1, '$'), {_, v -> v =~# '^\[UI\]' && v =~# '无效'}))
+endfunction
+
+" ---- D1. 默认内置配色；深 / 浅两套两两不同色 ----
+call s:ColorsReset('')
+call s:Check('colors_default_is_builtin', s:Guifg('AgentShellAI') !=# '' && s:LinksTo('AgentShellAI') ==# '')
+let s:dark_ai = s:Guifg('AgentShellAI')
+call s:Check('colors_builtin_distinct_dark',
+      \ s:Distinct(map(['You', 'AI', 'TOOL', 'PERM'], 's:Guifg("AgentShell" .. v:val)'))
+      \ && s:Distinct(map(['You', 'AI', 'TOOL', 'PERM'], 's:Ctermfg("AgentShell" .. v:val)')))
+call s:Check('colors_important_distinct',
+      \ s:Distinct(map(['ERR', 'PERM', 'SESS'], 's:Guifg("AgentShell" .. v:val)')))
+set background=light
+call agent_shell#render#Open('right')
+call s:Check('colors_builtin_distinct_light',
+      \ s:Distinct(map(['You', 'AI', 'TOOL', 'PERM'], 's:Guifg("AgentShell" .. v:val)'))
+      \ && s:Distinct(map(['You', 'AI', 'TOOL', 'PERM'], 's:Ctermfg("AgentShell" .. v:val)')))
+call s:Check('colors_light_scheme_values',
+      \ s:Ctermfg('AgentShellYou') ==# '30' && s:Ctermfg('AgentShellTOOL') ==# '29')
+let s:light_ai = s:Guifg('AgentShellAI')
+call s:Check('colors_light_differs_from_dark', s:dark_ai !=# '' && s:light_ai !=# '' && s:dark_ai !=# s:light_ai)
+
+" ---- D2. 跟随主题 ----
+call s:ColorsReset('theme')
+call s:Check('colors_theme_mode', s:LinksTo('AgentShellAI') ==# 'String')
+
+" ---- D3. 完全不着色 ----
+call s:ColorsReset('none')
+call s:Check('colors_none_mode', hlexists('AgentShellAI') && s:IsCleared('AgentShellAI'))
+call s:Check('colors_none_keeps_conceal',
+      \ trim(s:WinOut('echo &l:conceallevel')) ==# '2' && s:WinOut('silent syntax list AgentShellFold') =~# 'conceal')
+
+" ---- D4. 切换档位后新档位生效 ----
+call s:ColorsReset('')
+call s:ColorsReset('theme')
+call s:Check('colors_switch_builtin_to_theme', s:LinksTo('AgentShellAI') ==# 'String')
+call s:ColorsReset('none')
+call s:Check('colors_switch_theme_to_none', s:IsCleared('AgentShellAI'))
+call s:ColorsReset('')
+call s:Check('colors_switch_none_to_builtin', s:Guifg('AgentShellAI') !=# '')
+
+" ---- D5. 切换 colorscheme ----
+" builtin：colorscheme default 会把 bg 设回 light → 与 light 下重新 Open 的值比较
+call s:ColorsReset('')
+let s:before_dark = s:Guifg('AgentShellAI')
+colorscheme default
+let s:after_cs = s:Guifg('AgentShellAI')
+set background=light
+call agent_shell#render#Open('right')
+let s:light_reopen = s:Guifg('AgentShellAI')
+call s:Check('colors_survive_colorscheme',
+      \ s:after_cs !=# '' && s:after_cs ==# s:light_reopen && s:after_cs !=# s:before_dark)
+" none：切完仍无色（读的是 fresh 组——CI 里没有粘性位）
+call s:ColorsReset('none')
+colorscheme default
+call s:Check('colors_none_survives_colorscheme', s:IsCleared('AgentShellAI'))
+" theme：不重做就是 cleared（B1）。先确认读的组无粘性
+call s:ColorsReset('theme')
+call s:Check('colors_theme_follows_colorscheme_pre', s:LinksTo('AgentShellAI') ==# 'String')
+colorscheme evening
+call s:Check('colors_theme_follows_colorscheme', s:LinksTo('AgentShellAI') ==# 'String')
+" 另一个标签页里切 colorscheme
+call s:ColorsReset('')
+set background=dark
+call agent_shell#render#Open('right')
+let s:tab_before = s:Guifg('AgentShellAI')
+tabnew
+colorscheme blue
+tabnext 1
+let s:tab_after = s:Guifg('AgentShellAI')
+tabonly!
+call s:Check('colors_survive_in_other_tab', s:tab_before !=# '' && s:tab_before ==# s:tab_after)
+" 窗口未开时切 colorscheme，之后开窗按当前档位呈现
+call agent_shell#render#Open('right')
+if s:wid != 0 && winbufnr(s:wid) != -1
+  call win_execute(s:wid, 'close')
+endif
+set background=dark
+colorscheme evening
+call agent_shell#render#Open('right')
+let s:wid = win_getid(bufwinnr(s:b))
+call s:Check('colors_no_window_defers', s:Guifg('AgentShellAI') !=# '')
+
+" ---- D6. 非法取值 ----
+call s:ColorsReset('')
+let s:builtin_ai = s:Guifg('AgentShellAI')
+call s:ResetChat()
+call s:ColorsReset('rainbow')
+call s:Check('colors_invalid_string', s:Guifg('AgentShellAI') ==# s:builtin_ai && s:HintCount() > 0)
+let s:hint_n = s:HintCount()
+call agent_shell#render#Open('right')
+call s:Check('colors_invalid_hinted_once', s:HintCount() == s:hint_n)
+" 必须包 try/catch：不判类型时 Open 会抛 E1030，异常会让 Check 的条件读到上一档的残留值
+" 而恰好通过——突变 ⑦ 实测就是这样漏掉的
+let s:num_err = ''
+try
+  call s:ColorsReset(0)
+catch
+  let s:num_err = v:exception
+endtry
+call s:Check('colors_invalid_number', s:num_err ==# '' && s:Guifg('AgentShellAI') ==# s:builtin_ai && s:HintCount() > 0)
+" highlight=0 优先于 colors
+call s:ResetChat()
+let g:agent_shell_colors = 'builtin'
+let g:agent_shell_highlight = 0
+call agent_shell#render#Open('right')
+call s:Check('colors_highlight_off_wins', s:WinOut('silent syntax list AgentShellAI') !~# 'AgentShellAI')
+unlet! g:agent_shell_highlight g:agent_shell_colors
+set background=dark
+call agent_shell#render#Open('right')
+let s:wid = win_getid(bufwinnr(s:b))
+
+" ---- D7. 升级路径（放最后：预埋的粘性位永久存在）----
+" 用 AgentShellCode——它带底色，同时覆盖「粘性」与「带底色」两种残留
+highlight default link AgentShellCode Comment
+call s:ColorsReset('')
+call s:ColorsReset('none')
+call s:Check('colors_switch_to_none_after_upgrade',
+      \ s:IsCleared('AgentShellCode') && s:HlText('AgentShellCode') !~# 'ctermbg=\|guibg=')
+
 if s:wid != 0 && winbufnr(s:wid) != -1
   call win_execute(s:wid, 'close')
 endif

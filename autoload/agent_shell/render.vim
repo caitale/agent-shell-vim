@@ -747,18 +747,146 @@ def SetupHighlight(win: number)
   # 从头同步：聊天 buffer 是追加式的小 buffer，默认的「从光标倒找同步点」在 -es / 无视区时
   # 读不到后面区域的高亮（synID 返回 0）。fromstart 让每一行立即按最新 syntax 着色
   win_execute(wid, 'syntax sync fromstart')
-  # 高亮组 → Vim 语义组（不硬编码色号）
-  for [k, grp] in items(LEVELS)
-    execute $'highlight default link AgentShell{k} {grp}'
+  # 颜色来源按 g:agent_shell_colors 分派（builtin-colors design D1）：
+  # 先 Reset（两步：clear 把旧形态打掉——对粘性组它还原成 v0.7.0 的 default link、不是 cleared；
+  # NONE 连底色一起压——升级用户的 AgentShellCode 带底色，只压前景会残留），再建当前档的形态。
+  # 不用 highlight default link：default 对已有色值的组是 no-op，切档会残留（design D3）
+  ResetHlGroups()
+  var mode = ColorsMode()
+  if mode ==# 'builtin'
+    ApplyBuiltinColors()
+  elseif mode ==# 'theme'
+    ApplyThemeColors()
+  endif
+enddef
+
+# ---------- 配色来源（builtin-colors） ----------
+
+# 本插件全部高亮组：级别表 + 非级别组。Reset / 三档函数都遍历它
+def HlGroupNames(): list<string>
+  var names: list<string> = []
+  for k in sort(keys(LEVELS))
+    add(names, 'AgentShell' .. k)
   endfor
-  execute 'highlight default link AgentShellYou Identifier'
-  execute 'highlight default link AgentShellTOOL Special'
-  execute 'highlight default link AgentShellSep NonText'
-  execute 'highlight default link AgentShellTurnSep NonText'
-  execute 'highlight default link AgentShellAI String'
-  execute 'highlight default link AgentShellThink Comment'
-  execute 'highlight default link AgentShellCode CursorLine'
-  execute 'highlight default link AgentShellFold NonText'
+  return names + ['AgentShellYou', 'AgentShellTOOL', 'AgentShellSep', 'AgentShellTurnSep',
+        \ 'AgentShellAI', 'AgentShellThink', 'AgentShellCode', 'AgentShellFold']
+enddef
+
+# 两步 Reset（design D1）：两步各管一半，缺任一步都有一种形态漏网。
+#   • 单 clear：对粘性组（曾被 highlight default link 建过）无条件还原成那个 default link
+#   • 单 NONE：对「粘性 + 带底色的 direct」底色残留
+#   • highlight X NONE 单用：对粘性组无效（还原成 default link）
+# 不加 highlight link X NONE——会让之后的 default link 永久失效（给后来者埋雷）
+def ResetHlGroups()
+  for g in HlGroupNames()
+    execute $'highlight clear {g}'
+    execute $'highlight {g} ctermfg=NONE guifg=NONE ctermbg=NONE guibg=NONE'
+  endfor
+enddef
+
+# 内置配色（design D2）：按 &background 分深 / 浅两套；direct、不带 default。
+# 色值是默认值不是规范——spec 只约束「重要层 / 用户 / 回答 / 工具两两不同色」
+def ApplyBuiltinColors()
+  var dark = &background ==# 'dark'
+  # 组名 → [深色 guifg, 深色 ctermfg, 浅色 guifg, 浅色 ctermfg]
+  var table: dict<list<any>> = {
+    You:       ['#9ccfd8', 152, '#1f6f7a', 30],
+    AI:        ['#e0d6c3', 254, '#3f3830', 237],
+    Think:     ['#908caa', 103, '#6f6690', 60],
+    TOOL:      ['#8fbcbb', 73,  '#1f7a6e', 29],
+    Fold:      ['#524f67', 240, '#b0adbb', 250],
+    ERR:       ['#eb6f92', 204, '#b3261e', 124],
+    PERM:      ['#f6c177', 215, '#9a5b00', 130],
+    DIFF:      ['#ebbcba', 217, '#8c3a52', 131],
+    SESS:      ['#c4a7e7', 183, '#6a3d9a', 55],
+    PLAN:      ['#7ba7d6', 110, '#2a5fa8', 25],
+    TurnSep:   ['#403e52', 238, '#c8c5d0', 252],
+    Sep:       ['#403e52', 238, '#c8c5d0', 252],
+  }
+  # 普通层共用一套；噪音层共用一套——与表同格式（4 元素：深 guifg / 深 ctermfg / 浅 guifg / 浅 ctermfg）
+  var normal: list<any> = ['#8ebaa6', 108, '#3d6b5c', 23]
+  var noise: list<any> = ['#6e6a86', 244, '#8a8896', 248]
+  var codebg = dark ? ['#2a283e', 236] : ['#eae4d8', 254]
+  for k in ['STEER', 'QUEUE', 'CTX', 'IMG', 'MODE', 'RPLY', 'CFG', 'UI']
+    table[k] = normal
+  endfor
+  for k in ['ACP', 'USE', 'CMD', 'LOG']
+    table[k] = noise
+  endfor
+  for [k, c] in items(table)
+    if dark
+      execute $'highlight AgentShell{k} guifg={c[0]} ctermfg={c[1]}'
+    else
+      execute $'highlight AgentShell{k} guifg={c[2]} ctermfg={c[3]}'
+    endif
+  endfor
+  # Code：回答色 + 底色
+  var ai = table.AI
+  if dark
+    execute $'highlight AgentShellCode guifg={ai[0]} ctermfg={ai[1]} guibg={codebg[0]} ctermbg={codebg[1]}'
+  else
+    execute $'highlight AgentShellCode guifg={ai[2]} ctermfg={ai[3]} guibg={codebg[0]} ctermbg={codebg[1]}'
+  endif
+enddef
+
+# 跟随主题（design D1）：非 default 的 link——default 对已有色值的组是 no-op
+def ApplyThemeColors()
+  for [k, grp] in items(LEVELS)
+    execute $'highlight link AgentShell{k} {grp}'
+  endfor
+  execute 'highlight link AgentShellYou Identifier'
+  execute 'highlight link AgentShellTOOL Special'
+  execute 'highlight link AgentShellSep NonText'
+  execute 'highlight link AgentShellTurnSep NonText'
+  execute 'highlight link AgentShellAI String'
+  execute 'highlight link AgentShellThink Comment'
+  execute 'highlight link AgentShellCode CursorLine'
+  execute 'highlight link AgentShellFold NonText'
+enddef
+
+# 档位（design D4）：先判类型——vim9 下对 Number / Float / List / Dict 做 !=# 抛 E1072。
+# g:agent_shell_colors = 0（把开关当布尔用）是最常见的误用，必须不报错
+def ColorsMode(): string
+  var v = get(g:, 'agent_shell_colors', 'builtin')
+  if type(v) == v:t_string && index(['builtin', 'theme', 'none'], v) >= 0
+    return v
+  endif
+  WarnInvalid(v)
+  return 'builtin'
+enddef
+
+var last_invalid = ''
+
+# 每个非法值提示一次（以 string(v) 为键）
+def WarnInvalid(v: any)
+  var key = string(v)
+  if key ==# last_invalid
+    return
+  endif
+  last_invalid = key
+  Log('UI', $'g:agent_shell_colors 的取值 {key} 无效（可选 builtin / theme / none），按 builtin 处理')
+enddef
+
+# :colorscheme 之后三档都重做（design D3）：它对高亮组是破坏性的——direct 被清、
+# 非 default link 被清、带粘性位的组被还原成 v0.7.0 的 default link。
+# 此时不必 Reset：组要么 cleared、要么 default link，link / direct 都直接生效。
+# 'theme' 档不能早返回（B1）：非 default link 在 :colorscheme 后是 cleared，不重做就全无色
+export def OnColorScheme()
+  if exists('g:agent_shell_highlight') && !g:agent_shell_highlight
+    return
+  endif
+  # win_findbuf 跨标签页可见；bufwinnr 只看当前标签页
+  if len(win_findbuf(bufnr(BUFNAME))) == 0
+    return
+  endif
+  var mode = ColorsMode()
+  if mode ==# 'builtin'
+    ApplyBuiltinColors()
+  elseif mode ==# 'theme'
+    ApplyThemeColors()
+  else
+    ResetHlGroups()
+  endif
 enddef
 
 # ---------- busy（design D2；状态由 session 持有） ----------

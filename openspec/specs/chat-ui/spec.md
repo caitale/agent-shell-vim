@@ -213,7 +213,7 @@ TBD - created by archiving change add-chat-ui-baseline. Update Purpose after arc
 > 这是接受的已知边界：去重窗口随轮次结束关闭，而排队消息的推回来得比轮次边界晚，协议没有字段能让客户端区分「排队」与「立即处理」。触发需要 agent 同时满足「推回用户消息」与「服务端排队」——claude-agent-acp 与 pi-acp 都不推回，实际不会遇到。
 ### Requirement: 语义着色
 
-聊天窗口按**语义**为整行着色，让用户消息、agent 回答、思考、工具块、各类日志一眼可分；着色只作用于显示，不改变 buffer 文本（`[标签]` 前缀保持原样）。agent 回答的续行（无前缀）与首行同色，到下一个带标签的行、工具块、分隔线为止；思考标记行（`[AI] …（思考中）`）不是回答——它呈现思考的高亮组，回答的着色不从它开始。日志按重要程度分三层呈现：重要（错误、权限、改动待审查、会话切换）醒目，普通（状态变化）居中，噪音（协议细节、用量）暗色；每一种日志级别都有归属，没有一级是默认色。颜色全部链接到 Vim 的语义高亮组，具体色值由用户的 colorscheme 决定。
+聊天窗口按**语义**为整行着色，让用户消息、agent 回答、思考、工具块、各类日志一眼可分；着色只作用于显示，不改变 buffer 文本（`[标签]` 前缀保持原样）。agent 回答的续行（无前缀）与首行同色，到下一个带标签的行、工具块、分隔线为止；思考标记行（`[AI] …（思考中）`）不是回答——它呈现思考的高亮组，回答的着色不从它开始。日志按重要程度分三层呈现：重要（错误、权限、改动待审查、会话切换）醒目，普通（状态变化）居中，噪音（协议细节、用量）暗色；每一种日志级别都归属各自的层与高亮组（`'none'` 档下组无色值，但归属不变）。颜色的来源由「配色来源」决定；`g:agent_shell_highlight = 0` 时整体关闭——不着色、日志不分层、折叠标记也不隐藏。
 
 #### Scenario: 回答的续行与首行同色
 
@@ -223,7 +223,7 @@ TBD - created by archiving change add-chat-ui-baseline. Update Purpose after arc
 #### Scenario: 每种日志级别都有语义着色
 
 - **WHEN** 聊天窗口呈现任一日志级别（17 种）的行
-- **THEN** 该行按其归层着色，没有一级是默认色；级别之后若跟 agent 回答，回答的颜色不漏到下一行
+- **THEN** 该行归属其层的高亮组（`'none'` 档下组无色值、呈现默认色，见「配色来源」），没有一级落在默认组上；级别之后若跟 agent 回答，回答的颜色不漏到下一行
 
 #### Scenario: 思考行不是回答
 
@@ -239,6 +239,11 @@ TBD - created by archiving change add-chat-ui-baseline. Update Purpose after arc
 
 - **WHEN** 聊天窗口已存在旧的同名语法定义（如插件重载后再次 `:AgentOpen`）
 - **THEN** 重新定义前先清除本插件的全部语法项，同名项只有一个定义，着色按最新定义生效
+
+#### Scenario: 关闭高亮则整体不着色
+
+- **WHEN** 用户设置 `g:agent_shell_highlight = 0` 后打开聊天窗口
+- **THEN** 所有行为默认色，日志不分层，折叠标记不隐藏（`conceallevel` 为 0），与 `g:agent_shell_colors` 设为何值无关
 ### Requirement: 轮次分隔
 
 每一轮以 stopReason 结束——包括用户取消（stopReason=cancelled）——都呈现一条分隔线，下一轮从新的区段开始。分隔线之前流式块已收尾，之后的输出不拼接进已结束的回答。不经 stopReason 的轮次出口（发送失败、prompt 请求收到错误响应、`:AgentStop` 中断）不加分隔线。
@@ -283,3 +288,51 @@ agent 回答中由三个反引号围起的代码段，其内容行带代码前�
 
 - **WHEN** 围栏内的最后一行尚未遇到换行，流式块就收尾（回答不以换行结尾，或被其他更新打断）
 - **THEN** 该行同样带代码前缀；若打断之后 agent 继续输出，余下代码仍带前缀、闭合围栏不带；下一轮的普通行不带
+### Requirement: 配色来源
+
+`g:agent_shell_colors` 决定语义着色的颜色来源，三档：`'builtin'`（默认）——插件自带配色，深色与浅色背景各一套，重要层、用户消息、agent 回答、工具摘要行两两不同色；`'theme'`——链接到 Vim 的通用高亮组，色值由 colorscheme 决定；`'none'`——不定义颜色，全部默认色。切换档位后再次打开聊天窗口，新档位生效、旧档位不残留。取值不是这三个字符串时（含非字符串）按 `'builtin'` 处理并提示（`g:agent_shell_highlight = 0` 时着色整体关闭，不提示）。用户执行 `:colorscheme` 之后，只要聊天窗口正在显示（含在其它标签页），三档都重新应用——内置配色不丢失、无色仍无色、跟随主题的链接重新建立；聊天窗口未打开时，下次打开窗口即按当前档位呈现。
+
+#### Scenario: 默认使用内置配色
+
+- **WHEN** 用户未设置 `g:agent_shell_colors`，打开聊天窗口
+- **THEN** 各语义层按插件自带的配色着色；深色背景下重要层、用户消息、agent 回答、工具摘要行两两不同色，浅色背景下同样
+
+#### Scenario: 跟随主题
+
+- **WHEN** 用户设置 `g:agent_shell_colors = 'theme'`
+- **THEN** 各高亮组链接到 Vim 的通用高亮组，具体色值由当前 colorscheme 决定
+
+#### Scenario: 完全不着色
+
+- **WHEN** 用户设置 `g:agent_shell_colors = 'none'`（且 `g:agent_shell_highlight` 未关闭）
+- **THEN** 本插件不定义任何高亮颜色，所有行为默认色；语法规则仍然存在，折叠标记照常隐藏
+
+#### Scenario: 切换档位后新档位生效
+
+- **WHEN** 聊天窗口已按某一档着色（如 `'builtin'`），用户改设另一档（如 `'theme'` 或 `'none'`）后再次打开聊天窗口
+- **THEN** 各高亮组按新档位呈现，上一档的色值或链接不残留
+
+#### Scenario: 切换 colorscheme 后内置配色不丢失
+
+- **WHEN** 聊天窗口已按内置配色着色（可能在另一个标签页），用户执行 `:colorscheme <name>`
+- **THEN** 切换之后本插件的高亮组恢复为内置配色（按切换后的背景取深 / 浅套），不被新主题的通用组色值覆盖
+
+#### Scenario: 切换 colorscheme 后无色档仍无色
+
+- **WHEN** `g:agent_shell_colors = 'none'`，聊天窗口已开，用户执行 `:colorscheme <name>`
+- **THEN** 切换之后本插件的高亮组仍无色，不因主题切换露出颜色
+
+#### Scenario: 切换 colorscheme 后跟随主题的链接重新建立
+
+- **WHEN** `g:agent_shell_colors = 'theme'`，聊天窗口已开，用户执行 `:colorscheme <name>`
+- **THEN** 本插件的高亮组重新链接到新主题的通用高亮组并随之变色，不出现无色的行，无需重新打开窗口
+
+#### Scenario: 聊天窗口未打开时切换 colorscheme
+
+- **WHEN** 聊天窗口未打开，用户执行 `:colorscheme <name>`，之后打开聊天窗口
+- **THEN** 各高亮组按当前档位呈现，不因那次 colorscheme 切换而丢失
+
+#### Scenario: 非法取值
+
+- **WHEN** `g:agent_shell_colors` 被设为三档之外的值——字符串（如 `'rainbow'`）或非字符串（如 `0`）
+- **THEN** 按内置配色处理，打开窗口不报错，并在聊天窗口提示该取值无效
