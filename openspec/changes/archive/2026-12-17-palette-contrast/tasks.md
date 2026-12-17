@@ -36,4 +36,4 @@
 
 - [x] 5.1 评审两轮收敛：首轮 1 Major（spec「重要层」vs「权限」自相矛盾）/ 7 Minor（含我对 bold 行为的错误「实测」——bold 只在 clear / :colorscheme 时消失）→ 修订；二审 0 Major / 7 Minor（数字精度、适用范围——按 spec 文字独立实现距离计算，三方一致 77.7 / 46.2 / 42.5 / 49.9）。全部核实后落位
 - [x] 5.2 verify 三维（Completeness 15/12 余 3 为收尾；Correctness **11/11** 场景有代码证据 + 具名通过断言、真源既有 9 场景零丢失；Coherence **13/13** design 契约对上代码）→ archive → chat-ui 真源 14 req、57→58 sc，全局 51 / 215；13 个未触及块逐字节不变
-- [ ] 5.3 提交 → PR → CI 双绿 → 合并 → **v0.8.1**（patch；发版前每个事实先核，README 第 309 行断言数 567 → **571**）
+- [x] 5.3 已合并（PR #3，merge commit `c1dc1e0`；CI Vim 9.1 + 9.2 双绿）。提交 → PR → CI 双绿 → 合并 → **v0.8.1**（patch；发版前每个事实先核，README 第 309 行断言数 567 → **571**）
