@@ -789,14 +789,23 @@ enddef
 def ApplyBuiltinColors()
   var dark = &background ==# 'dark'
   # 组名 → [深色 guifg, 深色 ctermfg, 浅色 guifg, 浅色 ctermfg]
+  #
+  # 四主色（You / TOOL / PERM / AI）受 spec「内置配色的可辨识度」约束：两两颜色距离
+  # （色相距离 + 明度距离 × 150）≥ 40，真彩与 256 色、深 / 浅都要过——t/test_visual.vim 的
+  # colors_palette_contrast_* 在运行时算，改任何一个主角色的色号先跑它们（浅色真彩的余量只有 2.5）。
+  # 四个角色各占一个色相象限：You 青、TOOL 绿、PERM 红（+粗）、AI 中性。
+  # 带语义约束的穷举搜索选出来的，不是手挑——手挑两次都把撞色挪了个地方：
+  #   · TOOL 不能用紫：与 SESS（会话切换，淡紫）距离只有 12
+  #   · PERM 不能用金黄：与 AI（米白）同一色相（v0.8.0 的撞法）
+  #   · 浅色下 PERM 只有砖红过对比度：洋红 / 玫红在浅底上 < 4.5:1
   var table: dict<list<any>> = {
-    You:       ['#9ccfd8', 152, '#1f6f7a', 30],
+    You:       ['#8fbcbb', 109, '#1f7a80', 30],
     AI:        ['#e0d6c3', 254, '#3f3830', 237],
     Think:     ['#908caa', 103, '#6f6690', 60],
-    TOOL:      ['#8fbcbb', 73,  '#1f7a6e', 29],
+    TOOL:      ['#95b860', 107, '#5a7a30', 65],
     Fold:      ['#524f67', 240, '#b0adbb', 250],
     ERR:       ['#eb6f92', 204, '#b3261e', 124],
-    PERM:      ['#f6c177', 215, '#9a5b00', 130],
+    PERM:      ['#eb6f92', 204, '#a04a2a', 130],
     DIFF:      ['#ebbcba', 217, '#8c3a52', 131],
     SESS:      ['#c4a7e7', 183, '#6a3d9a', 55],
     PLAN:      ['#7ba7d6', 110, '#2a5fa8', 25],
@@ -820,6 +829,12 @@ def ApplyBuiltinColors()
       execute $'highlight AgentShell{k} guifg={c[2]} ctermfg={c[3]}'
     endif
   endfor
+  # PERM 加粗（深浅都加）：权限是唯一需要用户立刻动手的行。深色下与 ERR 同为红（语义上都是
+  # 「必须停下看」），靠粗细 + [PERM] / [ERR] 标签区分。cterm= 与 gui= 两个都写——tgc 关时 Vim
+  # 用 cterm=、开时用 gui=，只写一个在另一种终端模式下读不到粗体。
+  # bold 只在 clear / :colorscheme 整个清掉组时才消失（只改色不会去掉它）——所以这行必须在
+  # 上面的循环之后；ResetHlGroups 的两步（clear + NONE）会把它一并清掉，切档不残留。
+  execute 'highlight AgentShellPERM cterm=bold gui=bold'
   # Code：回答色 + 底色
   var ai = table.AI
   if dark

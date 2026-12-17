@@ -401,6 +401,77 @@ function! s:Distinct(vals) abort
   endfor
   return 1
 endfunction
+" ---- 可辨识度（spec「内置配色的可辨识度」）——公式必须与 spec 逐字一致 ----
+" 颜色距离 = 色相距离（环上最短弧，0–180°）+ 明度距离 × 150。
+" #rrggbb → [h(0–360), s(0–1), l(0–1)]。饱和度为 0 的灰色色相记 0（精确判定，不设容差）。
+function! s:Hsl(hex) abort
+  let l:r = str2nr(a:hex[1 : 2], 16) / 255.0
+  let l:g = str2nr(a:hex[3 : 4], 16) / 255.0
+  let l:b = str2nr(a:hex[5 : 6], 16) / 255.0
+  let l:mx = max([l:r, l:g, l:b])
+  let l:mn = min([l:r, l:g, l:b])
+  let l:l = (l:mx + l:mn) / 2
+  let l:d = l:mx - l:mn
+  if l:d == 0.0
+    return [0.0, 0.0, l:l]
+  endif
+  let l:s = l:d / (1 - abs(2 * l:l - 1))
+  if l:mx ==# l:r
+    let l:h = 60 * fmod((l:g - l:b) / l:d, 6.0)
+  elseif l:mx ==# l:g
+    let l:h = 60 * ((l:b - l:r) / l:d + 2)
+  else
+    let l:h = 60 * ((l:r - l:g) / l:d + 4)
+  endif
+  " 负数归一必须在 ×60 之后——之前做会把 #eb6f92 算成 21585°
+  if l:h < 0.0
+    let l:h += 360.0
+  endif
+  return [l:h, l:s, l:l]
+endfunction
+" 256 色编号 → #rrggbb（xterm：16–231 是 6×6×6 立方，232–255 是灰阶）
+function! s:CtermRgb(idx) abort
+  if a:idx >= 232
+    let l:v = 8 + (a:idx - 232) * 10
+    return printf('#%02x%02x%02x', l:v, l:v, l:v)
+  endif
+  let l:i = a:idx - 16
+  let l:lv = [0, 95, 135, 175, 215, 255]
+  return printf('#%02x%02x%02x', l:lv[l:i / 36], l:lv[(l:i % 36) / 6], l:lv[l:i % 6])
+endfunction
+function! s:HueDist(a, b) abort
+  let l:x = abs(s:Hsl(a:a)[0] - s:Hsl(a:b)[0])
+  return l:x > 180.0 ? 360.0 - l:x : l:x
+endfunction
+function! s:ColorDist(a, b) abort
+  return s:HueDist(a:a, a:b) + abs(s:Hsl(a:a)[2] - s:Hsl(a:b)[2]) * 150
+endfunction
+" 四主色在指定模式（'gui' 真彩 / 'cterm' 256 色）下的最差一对：[距离, 名字]
+function! s:WorstPair(mode) abort
+  let l:names = ['You', 'TOOL', 'PERM', 'AI']
+  let l:rgb = {}
+  for l:n in l:names
+    let l:rgb[l:n] = a:mode ==# 'gui' ? s:Guifg('AgentShell' .. l:n) : s:CtermRgb(str2nr(s:Ctermfg('AgentShell' .. l:n)))
+  endfor
+  let l:worst = [1.0e9, '']
+  for l:i in range(4)
+    for l:j in range(l:i + 1, 3)
+      if l:rgb[l:names[l:i]] ==# '' || l:rgb[l:names[l:j]] ==# ''
+        return [-1.0, l:names[l:i] .. '-' .. l:names[l:j] .. '(empty)']
+      endif
+      let l:d = s:ColorDist(l:rgb[l:names[l:i]], l:rgb[l:names[l:j]])
+      if l:d < l:worst[0]
+        let l:worst = [l:d, l:names[l:i] .. '-' .. l:names[l:j]]
+      endif
+    endfor
+  endfor
+  return l:worst
+endfunction
+" 四主色六对的最差距离 ≥ 40（spec 阈值）；失败时把最差一对拼进断言名
+function! s:ContrastOk(mode) abort
+  let l:w = s:WorstPair(a:mode)
+  return [l:w[0] >= 40.0, l:w[1] .. '=' .. printf('%.1f', l:w[0])]
+endfunction
 function! s:ColorsReset(mode) abort
   " 复位到指定档位 + dark，重新开窗
   if a:mode ==# ''
@@ -417,22 +488,35 @@ function! s:HintCount() abort
   return len(filter(getbufline(s:b, 1, '$'), {_, v -> v =~# '^\[UI\]' && v =~# '无效'}))
 endfunction
 
-" ---- D1. 默认内置配色；深 / 浅两套两两不同色 ----
+" ---- D1. 默认内置配色；四主色深 / 浅 × 真彩 / 256 色两两可辨识（spec：距离 ≥ 40）----
+" 失败时断言名里带该维度最差的一对与距离（四个维度的最差对不同，所以四条）。
+" 断言名带后缀：[ok] / dark_gui:You-TOOL=12.3 —— 一眼看出哪个维度、哪一对不够
 call s:ColorsReset('')
 call s:Check('colors_default_is_builtin', s:Guifg('AgentShellAI') !=# '' && s:LinksTo('AgentShellAI') ==# '')
 let s:dark_ai = s:Guifg('AgentShellAI')
-call s:Check('colors_builtin_distinct_dark',
-      \ s:Distinct(map(['You', 'AI', 'TOOL', 'PERM'], 's:Guifg("AgentShell" .. v:val)'))
-      \ && s:Distinct(map(['You', 'AI', 'TOOL', 'PERM'], 's:Ctermfg("AgentShell" .. v:val)')))
+for s:mode in ['gui', 'cterm']
+  let s:r = s:ContrastOk(s:mode)
+  call s:Check('colors_palette_contrast_dark_' .. s:mode .. ':'
+        \ .. (s:r[0] ? 'ok' : s:r[1]), s:r[0])
+endfor
+" 重要层的呈现互异：PERM 与 ERR 深色同色，但只有 PERM 粗——比较「色值 + 是否 bold」的复合键
 call s:Check('colors_important_distinct',
-      \ s:Distinct(map(['ERR', 'PERM', 'SESS'], 's:Guifg("AgentShell" .. v:val)')))
+      \ s:Distinct(map(['ERR', 'PERM', 'SESS'], 's:Guifg("AgentShell" .. v:val) .. (s:HlText("AgentShell" .. v:val) =~# "\\%(gui\\)\\?=bold" ? "+b" : "")')))
+call s:Check('colors_perm_bold_dark',
+      \ s:HlText('AgentShellPERM') =~# 'cterm=bold' && s:HlText('AgentShellPERM') =~# 'gui=bold'
+      \ && s:HlText('AgentShellERR') !~# '\%(gui\)\?=bold')
 set background=light
 call agent_shell#render#Open('right')
-call s:Check('colors_builtin_distinct_light',
-      \ s:Distinct(map(['You', 'AI', 'TOOL', 'PERM'], 's:Guifg("AgentShell" .. v:val)'))
-      \ && s:Distinct(map(['You', 'AI', 'TOOL', 'PERM'], 's:Ctermfg("AgentShell" .. v:val)')))
+for s:mode in ['gui', 'cterm']
+  let s:r = s:ContrastOk(s:mode)
+  call s:Check('colors_palette_contrast_light_' .. s:mode .. ':'
+        \ .. (s:r[0] ? 'ok' : s:r[1]), s:r[0])
+endfor
+call s:Check('colors_perm_bold_light',
+      \ s:HlText('AgentShellPERM') =~# 'cterm=bold' && s:HlText('AgentShellPERM') =~# 'gui=bold'
+      \ && s:HlText('AgentShellERR') !~# '\%(gui\)\?=bold')
 call s:Check('colors_light_scheme_values',
-      \ s:Ctermfg('AgentShellYou') ==# '30' && s:Ctermfg('AgentShellTOOL') ==# '29')
+      \ s:Ctermfg('AgentShellYou') ==# '30' && s:Ctermfg('AgentShellTOOL') ==# '65')
 let s:light_ai = s:Guifg('AgentShellAI')
 call s:Check('colors_light_differs_from_dark', s:dark_ai !=# '' && s:light_ai !=# '' && s:dark_ai !=# s:light_ai)
 
