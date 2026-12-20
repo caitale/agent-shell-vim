@@ -7,3 +7,6 @@
 
 # 测试产物（spike 测试写入 /tmp，此为防御性排除）
 /tmp/
+
+# WorkBuddy 的项目数据（记忆文件、参考库克隆）——不是项目代码
+/.workbuddy/
