@@ -13,7 +13,7 @@ enddef
 var types: dict<string> = {}
 def TypeFor(hl: string): string
   if !has_key(types, hl)
-    var name = 'VuiP_' .. hl
+    var name = 'UikitP_' .. hl
     if index(prop_type_list(), name) < 0
       prop_type_add(name, {highlight: hl})
     endif
@@ -73,15 +73,15 @@ def Check(name: string, cond: bool)
   add(rows, (cond ? 'PASS ' : 'FAIL ') .. name)
 enddef
 
-highlight VuiSel guifg=#eb6f92 ctermfg=204
-highlight VuiOff guifg=#6e6a86 ctermfg=244
-var b = NewBuffer('vui-volt-events')
+highlight UikitSel guifg=#eb6f92 ctermfg=204
+highlight UikitOff guifg=#6e6a86 ctermfg=244
+var b = NewBuffer('uikit-volt-events')
 execute $'vertical rightbelow sbuffer {b}'
 var ui_win = win_getid()
 
-var line1 = [{t: '  [ ] ', hl: 'VuiOff', a: 'A'}, {t: 'Item A', hl: 'VuiOff'}]
-var line2 = [{t: '  [ ] ', hl: 'VuiOff', a: 'B'}, {t: 'Item B', hl: 'VuiOff'}]
-var line3 = [{t: '  [ ] ', hl: 'VuiOff', a: 'C'}, {t: 'Item C', hl: 'VuiOff'}]
+var line1 = [{t: '  [ ] ', hl: 'UikitOff', a: 'A'}, {t: 'Item A', hl: 'UikitOff'}]
+var line2 = [{t: '  [ ] ', hl: 'UikitOff', a: 'B'}, {t: 'Item B', hl: 'UikitOff'}]
+var line3 = [{t: '  [ ] ', hl: 'UikitOff', a: 'C'}, {t: 'Item C', hl: 'UikitOff'}]
 var table: dict<list<dict<any>>> = {
   1: RenderRow(b, ui_win, 1, line1),
   2: RenderRow(b, ui_win, 2, line2),
@@ -136,7 +136,7 @@ Check('E09 S-Tab 从行 3 → 行 2', CycleClickables(-1) == 2)
 Check('E10 ASCII：字节列 4 → 显示列 4', ByteColToDisplay('  [ ] Item A', 4) == 4)
 Check('E11 ASCII：字节列 1 → 显示列 1', ByteColToDisplay('  [ ] Item A', 1) == 1)
 # 多字节行：命中表用显示列
-var cjk = [{t: '  [ ] ', hl: 'VuiOff', a: 'CJK'}, {t: '中文项目', hl: 'VuiOff'}]
+var cjk = [{t: '  [ ] ', hl: 'UikitOff', a: 'CJK'}, {t: '中文项目', hl: 'UikitOff'}]
 var cclick = RenderRow(b, ui_win, 5, cjk)
 Check('E12 多字节行：可点击片段占满「  [ ] 」显示列 1-6', cclick[0].start == 1 && cclick[0].end == 6)
 call cursor(4, 1)
@@ -156,12 +156,12 @@ def OnCursorMoved(): number
 enddef
 # 实际触发：用 :normal 移动光标（cursor() 不触发 CursorMoved）
 def RecordHover()
-  g:vui_hover_row = getcurpos()[1]
+  g:uikit_hover_row = getcurpos()[1]
 enddef
 # autocmd 的命令串继承 vim9 语境——不能 :let，要调函数（E1126）
 autocmd CursorMoved <buffer> call s:RecordHover()
 doautocmd CursorMoved
-Check('E16 CursorMoved 能拿到光标行号', get(g:, 'vui_hover_row', 0) == getcurpos()[1])
+Check('E16 CursorMoved 能拿到光标行号', get(g:, 'uikit_hover_row', 0) == getcurpos()[1])
 
 execute 'bwipe! ' .. b
 writefile(rows, '/tmp/volt_events_result.txt')

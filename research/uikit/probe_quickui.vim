@@ -3,7 +3,7 @@ vim9script
 #   环境：vim9script 调用方 + Vim 9.2 + headless
 #   场景取自 ACP 客户端的真实需求：权限确认 / 单选列表 / 单行输入
 # 跑法（照 vim-quickui AGENTS.md 的认证参数）:
-#   vim -u NONE -N --noplugin -n -i NONE -es -S research/vui/probe_quickui.vim
+#   vim -u NONE -N --noplugin -n -i NONE -es -S research/uikit/probe_quickui.vim
 # 依赖：vim-quickui 的克隆（不入库）——脚本自己按所在目录找，见下方 candidates
 # 结果文件：/tmp/quickui_probe_result.txt
 #
@@ -29,7 +29,7 @@ vim9script
 #   - 真实使用场景（有终端、一次一个弹窗）大概率没问题——但这一点没有实证
 #   - **自动化测试会是硬伤**：本项目的权限确认 / 会话选择都要在 headless
 #     测试里驱动，连续弹窗不稳定意味着测试会间歇红
-#   - 现有 popup 组件层（vui.vim）12/12 稳定，且是为本项目量身写的
+#   - 现有 popup 组件层（uikit.vim）12/12 稳定，且是为本项目量身写的
 #
 # ============ 调试教训（全部实证，每条都栽过） ============
 #   - 选项串里的 \n 必须用双引号：单引号里是字面的「反斜杠 n」→ 切不出按钮
@@ -43,7 +43,7 @@ vim9script
 
 # 定位 vim-quickui 的克隆：按「本脚本所在目录」推，不依赖当前工作目录。
 # 两种布局都试——原仓库的 .workbuddy/refs/ 与导出包的 reference/
-# here = <root>/research/vui；仓库根 = here 的上两级
+# here = <root>/research/uikit；仓库根 = here 的上两级
 var here = fnamemodify(expand('<sfile>'), ':h')
 var root = fnamemodify(here, ':h:h')
 var candidates = [

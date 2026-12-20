@@ -40,7 +40,7 @@ var types: dict<string> = {}
 def TypeFor(hl: string): string
   # 一个高亮组对应一个 prop type（prop type 本质是「高亮组的别名」）
   if !has_key(types, hl)
-    var name = 'VuiP_' .. hl
+    var name = 'UikitP_' .. hl
     if index(prop_type_list(), name) < 0
       prop_type_add(name, {highlight: hl})
     endif
@@ -64,20 +64,20 @@ def Check(name: string, cond: bool)
   add(rows, (cond ? 'PASS ' : 'FAIL ') .. name)
 enddef
 
-highlight VuiSel guifg=#eb6f92 ctermfg=204
-highlight VuiOff guifg=#6e6a86 ctermfg=244
-var b = NewBuffer('vui-volt-route')
+highlight UikitSel guifg=#eb6f92 ctermfg=204
+highlight UikitOff guifg=#6e6a86 ctermfg=244
+var b = NewBuffer('uikit-volt-route')
 execute $'vertical rightbelow sbuffer {b}'
 var ui_win = win_getid()
 add(rows, '  窗口: winid=' .. ui_win .. ' bufwinnr=' .. bufwinnr(b))
 
 # ① 复选框行：5 个片段、3 个可点击
 var line = [
-  {t: '  [x] ', hl: 'VuiSel', a: 'toggle-A'},
-  {t: 'Option A   ', hl: 'VuiOff'},
-  {t: '[ ] ', hl: 'VuiOff', a: 'toggle-B'},
-  {t: 'Option B   ', hl: 'VuiOff'},
-  {t: '[ ] ', hl: 'VuiOff', a: 'toggle-C'},
+  {t: '  [x] ', hl: 'UikitSel', a: 'toggle-A'},
+  {t: 'Option A   ', hl: 'UikitOff'},
+  {t: '[ ] ', hl: 'UikitOff', a: 'toggle-B'},
+  {t: 'Option B   ', hl: 'UikitOff'},
+  {t: '[ ] ', hl: 'UikitOff', a: 'toggle-C'},
 ]
 var click = RenderRow(b, ui_win, 1, line)
 add(rows, '  行文本: [' .. getbufline(b, 1)[0] .. ']')
@@ -91,24 +91,24 @@ Check('B06 col 10 → 空', Hit(click, 10) ==# '')
 
 # ② 局部重绘：点 B → 切换 → 只重画第 1 行
 line[2].t = '[x] '
-line[2].hl = 'VuiSel'
+line[2].hl = 'UikitSel'
 click = RenderRow(b, ui_win, 1, line)
 Check('B07 重绘后文本更新', getbufline(b, 1)[0] =~# '^\s*\[x\] Option A\s*\[x\] Option B')
 Check('B08 prop 不累积（仍 5 条）', len(prop_list(1, {bufnr: b})) == 5)
 
 # ③ 多行 section：每行独立 id，局部重绘不影响别的行
-var other = [{t: 'OTHER ROW', hl: 'VuiOff'}]
+var other = [{t: 'OTHER ROW', hl: 'UikitOff'}]
 RenderRow(b, ui_win, 2, other)
 RenderRow(b, ui_win, 3, other)
 line[0].t = '[ ] '
-line[0].hl = 'VuiOff'
+line[0].hl = 'UikitOff'
 click = RenderRow(b, ui_win, 1, line)
 Check('B09 重绘第 1 行不影响 2/3 行', getbufline(b, 2)[0] ==# 'OTHER ROW' && getbufline(b, 3)[0] ==# 'OTHER ROW')
 Check('B10 第 2/3 行 prop 仍在', len(prop_list(2, {bufnr: b})) == 1 && len(prop_list(3, {bufnr: b})) == 1)
 Check('B11 第 1 行 prop 仍 5 条', len(prop_list(1, {bufnr: b})) == 5)
 
 # ④ 多字节：命中表用显示列，prop 用字节
-var cjk = [{t: '中文', hl: 'VuiSel', a: 'cjk'}, {t: 'ab', hl: 'VuiOff'}]
+var cjk = [{t: '中文', hl: 'UikitSel', a: 'cjk'}, {t: 'ab', hl: 'UikitOff'}]
 var cclick = RenderRow(b, ui_win, 4, cjk)
 var pl = prop_list(4, {bufnr: b})
 add(rows, '  多字节 prop: ' .. string(pl))

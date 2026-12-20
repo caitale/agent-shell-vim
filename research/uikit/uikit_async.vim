@@ -1,7 +1,7 @@
 vim9script
-# vui_async.vim — 异步：job 回调里更新 UI（vui 路线图第 5 项）
+# uikit_async.vim — 异步：job 回调里更新 UI（uikit 路线图第 5 项）
 #   场景：ACP agent 的流式输出到达 → 回调里重绘 popup / buffer 行
-# 跑法: vim -Nu NONE -n -es -S research/vui/vui_async.vim -c 'qa!'
+# 跑法: vim -Nu NONE -n -es -S research/uikit/uikit_async.vim -c 'qa!'
 
 var rows: list<string> = []
 def Check(name: string, cond: bool)
@@ -17,7 +17,7 @@ enddef
 var types: dict<string> = {}
 def TypeFor(hl: string): string
   if !has_key(types, hl)
-    var name = 'VuiP_' .. hl
+    var name = 'UikitP_' .. hl
     if index(prop_type_list(), name) < 0
       prop_type_add(name, {highlight: hl})
     endif
@@ -50,9 +50,9 @@ export def RenderRow(buf: number, win: number, row: number, marks: list<dict<any
   return clickables
 enddef
 
-highlight VuiSel guifg=#eb6f92 ctermfg=204
-highlight VuiOff guifg=#6e6a86 ctermfg=244
-highlight VuiStream guifg=#e0d6c3 ctermfg=254
+highlight UikitSel guifg=#eb6f92 ctermfg=204
+highlight UikitOff guifg=#6e6a86 ctermfg=244
+highlight UikitStream guifg=#e0d6c3 ctermfg=254
 
 # 等 job 结束：用 exit_cb 设的标志当状态锚——不用 job_status()
 #（vim9 把 job_status() 的返回类型声明成 string，运行时才是 dict：E1012 / E1229）
@@ -60,7 +60,7 @@ var exited = false
 def WaitDead(timeout_s: float): bool
   var deadline = reltimefloat(reltime()) + timeout_s
   while reltimefloat(reltime()) < deadline
-    if g:vui_job_exited
+    if g:uikit_job_exited
       return true
     endif
     sleep 20m
@@ -68,16 +68,16 @@ def WaitDead(timeout_s: float): bool
   return false
 enddef
 
-var b = NewBuffer('vui-async')
+var b = NewBuffer('uikit-async')
 execute $'vertical rightbelow sbuffer {b}'
 var ui_win = win_getid()
-RenderRow(b, ui_win, 1, [{t: '  [ ] ', hl: 'VuiOff', a: 'toggle'}, {t: 'streaming...', hl: 'VuiOff'}])
+RenderRow(b, ui_win, 1, [{t: '  [ ] ', hl: 'UikitOff', a: 'toggle'}, {t: 'streaming...', hl: 'UikitOff'}])
 
 # ① job_out_cb 闭包：回调里重绘 buffer 行（ACP 的 agent_message_chunk 到达时就这么干）
 var got: list<string> = []
-g:vui_job_exited = false
+g:uikit_job_exited = false
 def JobExit()
-  g:vui_job_exited = true
+  g:uikit_job_exited = true
   add(got, '__exit__')
 enddef
 def OnChunk(_ch: channel, msg: any)
@@ -86,7 +86,7 @@ def OnChunk(_ch: channel, msg: any)
   add(got, text)
   # 回调里直接重绘（nomodifiable 的 buffer 要先解锁——这里 buffer 可写）
   var row = len(got) + 1
-  RenderRow(b, ui_win, row, [{t: '  │ ' .. text, hl: 'VuiStream'}])
+  RenderRow(b, ui_win, row, [{t: '  │ ' .. text, hl: 'UikitStream'}])
 enddef
 
 # 用一个子进程分 3 次吐数据（模拟流式）
@@ -114,19 +114,19 @@ sleep 120m
 timer_stop(tm)
 Check('A07 timer 回调触发 ≥ 3 次', ticks >= 3)
 
-# ③ popup 在 job 回调里更新（vui.vim 的 Popup.set_text）
-import './vui.vim' as vui
-var p = vui.Popup({text: ['waiting...']})
+# ③ popup 在 job 回调里更新（uikit.vim 的 Popup.set_text）
+import './uikit.vim' as uikit
+var p = uikit.Popup({text: ['waiting...']})
 var popup_updated = false
 def JobExit2()
-  g:vui_job_exited = true
+  g:uikit_job_exited = true
 enddef
 def OnPopupChunk(_ch: channel, msg: any)
   var text = type(msg) == v:t_list ? join(msg, "\n") : string(msg)
   p.set_text(['got: ' .. text])
   popup_updated = true
 enddef
-g:vui_job_exited = false
+g:uikit_job_exited = false
 var j2 = job_start(['sh', '-c', 'echo done'], {out_cb: OnPopupChunk, exit_cb: (_j: job, _code: number) => JobExit2()})
 var dead2 = WaitDead(5.0)
 Check('A08 job 回调里更新了 popup 文本', popup_updated)
@@ -134,5 +134,5 @@ Check('A09 popup buffer 显示了新文本', getbufline(winbufnr(p.winid()), 1)[
 p.close()
 
 execute 'bwipe! ' .. b
-writefile(rows, '/tmp/vui_async_result.txt')
+writefile(rows, '/tmp/uikit_async_result.txt')
 qa!

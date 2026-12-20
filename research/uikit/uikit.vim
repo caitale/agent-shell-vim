@@ -1,5 +1,5 @@
 vim9script
-# vui.vim — Vim9 原生 UI 组件框架 v0（对标 nui.nvim 的移植原型）
+# uikit.vim — Vim9 原生 UI 组件框架 v0（对标 nui.nvim 的移植原型）
 #
 # 设计模式：组件 = 状态 dict + popup API + Vim9 闭包回调
 #   - 状态全部收在 state dict，filter/callback 闭包捕获共享引用
@@ -7,8 +7,8 @@ vim9script
 #   - 零依赖：不用 Lua/Python，仅 popup API + Vim9
 #
 # 用法（上层插件）：
-#   import 'vui.vim' as vui
-#   var m = vui.Menu({
+#   import 'uikit.vim' as uikit
+#   var m = uikit.Menu({
 #     lines: ['Open', 'Save', 'Exit'],
 #     on_select: (idx, text) => DoSomething(idx, text),
 #     on_close: (r) => Cleanup(),

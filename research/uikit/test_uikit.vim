@@ -1,10 +1,10 @@
 vim9script
-# test_vui.vim — vui.vim 框架 headless 测试（正确 Vim9 语法版）
-# 运行：vim --not-a-term -Nu NONE -n -S test_vui.vim
+# test_uikit.vim — uikit.vim 框架 headless 测试（正确 Vim9 语法版）
+# 运行：vim --not-a-term -Nu NONE -n -S test_uikit.vim
 # 注意：闭包体必须为纯函数调用（lambda 只支持表达式），
 #       回调里要写状态时引用顶层 def。
 
-import './vui.vim' as vui
+import './uikit.vim' as uikit
 
 var results: list<string> = []
 var record = {
@@ -37,7 +37,7 @@ enddef
 def TestMenu()
   record.picked = 'none'
   record.closed = -100
-  var m = vui.Menu({
+  var m = uikit.Menu({
     lines: ['apple', 'banana', 'cherry'],
     on_select: (i, t) => OnMenuSelect(i, t),
     on_close: (r) => OnMenuClose(r),
@@ -54,7 +54,7 @@ enddef
 def TestMenuCancel()
   record.picked = 'none'
   record.closed = -100
-  var m = vui.Menu({
+  var m = uikit.Menu({
     lines: ['x', 'y'],
     on_select: (i, t) => OnMenuSelect(i, t),
     on_close: (r) => OnMenuClose(r),
@@ -68,7 +68,7 @@ enddef
 # ========== 测试 3：Input 提交 ==========
 def TestInput()
   record.submitted = '__'
-  var m = vui.Input({
+  var m = uikit.Input({
     prompt: 'name> ',
     on_submit: (t) => OnSubmit(t),
     on_cancel: (t) => OnCancel(t),
@@ -89,7 +89,7 @@ enddef
 # ========== 测试 4：Input 取消 ==========
 def TestInputCancel()
   record.cancelled = false
-  var m = vui.Input({
+  var m = uikit.Input({
     on_cancel: (t) => OnCancel(t),
   })
   m.key('a')
@@ -101,7 +101,7 @@ enddef
 # ========== 测试 5：Popup 展示与关闭 ==========
 def TestPopup()
   record.pop_closed = false
-  var p = vui.Popup({
+  var p = uikit.Popup({
     text: ['line1', 'line2'],
     on_close: () => OnPopupClose(),
   })
@@ -121,5 +121,5 @@ TestInput()
 TestInputCancel()
 TestPopup()
 
-writefile(results, '/tmp/vui_test_result.txt')
+writefile(results, '/tmp/uikit_test_result.txt')
 qall!

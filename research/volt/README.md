@@ -1,6 +1,6 @@
 # volt — nvzone/volt 在狭义 Vim 上的可行性（调研）
 
-**对标对象是 nvzone/volt**（1383 行 Lua）：一个响应式 UI 框架，状态 → 在普通 buffer 里画字符 UI。README 里 showcase 的 Menu / Minty / Typr 是用它做的上层插件。它与 nui.nvim 那条线分开调研，nui 部分见 `../vui/`。
+**对标对象是 nvzone/volt**（1383 行 Lua）：一个响应式 UI 框架，状态 → 在普通 buffer 里画字符 UI。README 里 showcase 的 Menu / Minty / Typr 是用它做的上层插件。它与 nui.nvim 那条线分开调研，nui 部分见 `../uikit/`。
 
 **整体路线决策**（弹窗 / buffer 渲染 / 树形表格 / 窗口布局各走哪条线）统一记在 `../README.md` 的「UI 路线决策」——volt 承担其中的 **buffer 渲染**和**控件**两块。
 
@@ -43,7 +43,7 @@ volt 的渲染原语是 `virt_text`：buffer 铺满空行，UI 每行是**挂在
 ## 三、采用的渲染路线：真实文本 + textprop 只做高亮（`volt_route.vim`，15/15）
 
 ```vim
-一行 = [{t: '  [x] ', hl: 'VuiSel', a: 'toggle-A'}, {t: 'Option A', hl: 'VuiOff'}, …]
+一行 = [{t: '  [x] ', hl: 'UikitSel', a: 'toggle-A'}, {t: 'Option A', hl: 'UikitOff'}, …]
   → setbufline 拼出真实文本（光标能落在任意列）
   → 每段一个 textprop（length 按字节）
   → clickables 按显示列记账
@@ -130,5 +130,5 @@ vim -Nu NONE -n -es -S volt_events.vim -c 'qa!' && cat /tmp/volt_events_result.t
 
 ## 与既有调研的关系
 
-- nui.nvim 那条线见 `../vui/`（popup 组件层 + 异步）
+- nui.nvim 那条线见 `../uikit/`（popup 组件层 + 异步）
 - 参考库存放在 `.workbuddy/refs/volt`（浅克隆，不入库）
